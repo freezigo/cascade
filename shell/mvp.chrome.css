@@ -377,3 +377,32 @@
 .cv-swatch.cv-gone { opacity: 0.45; }
 .cv-field .flow-chips, .cv-side .flow-chips { flex: 0 0 auto; }
 .cv-side .flow-row .flow-select { flex: 1 1 auto; }
+
+/* EVERY BUTTON LOOKS LIKE ONE (session 168, his call: "anything that is a
+   button should show like one"). `.act.pill` was only drawn as a box inside
+   `.alarm-acts`, so the same class elsewhere (the canvas palette, the step and
+   arrow panels, the templates list) read as a caption. Drawn everywhere now,
+   and the primary action keeps its fill wherever it sits. */
+.act.pill {
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid rgba(32, 30, 29, 0.28);
+  border-radius: var(--r-pill);
+  background: var(--sheet);
+  color: var(--ink);
+  padding: calc(var(--step) * 2) calc(var(--step) * 3.5);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  box-shadow: 0 1px 2px rgba(32, 30, 29, 0.08);
+}
+.act.pill:hover, .act.pill:focus-visible { border-color: var(--signal); color: var(--signal-deep); }
+.act.pill:disabled { opacity: 0.5; cursor: not-allowed; }
+.act.pill.danger { color: var(--warn); border-color: rgba(192, 73, 43, 0.4); }
+.act.pill.go, .alarm-acts .act.pill.go {
+  background: var(--signal); color: #fff8f2; border-color: var(--signal);
+  box-shadow: 0 4px 12px rgba(140, 73, 26, 0.25);
+}
+.act.pill.go:hover, .alarm-acts .act.pill.go:hover { background: var(--signal-deep); color: #fff8f2; }
+.act.pill.go:disabled, .alarm-acts .act.pill.go:disabled { background: var(--sunk); color: var(--quiet); border-color: var(--edge); box-shadow: none; opacity: 1; }
+.cv-palette .act.pill { padding: calc(var(--step) * 2.5) calc(var(--step) * 4.5); font-size: 14px; }

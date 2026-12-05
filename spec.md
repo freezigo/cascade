@@ -40,7 +40,7 @@ Run key:   node gate4.mjs   (--verbose for the engine's own log lines, --section
   contract     62
   config       a.23
   answer_key   29
-  shell        83
+  shell        84
   gate1        signed on example 35
   gate2        signed on contract 32
   gate3        signed on shell 1

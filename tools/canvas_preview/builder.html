@@ -1,12 +1,12 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <script type="importmap">{ "imports": { "@supabase/supabase-js": "./supabase-stub.js" } }</script>
-<link rel="stylesheet" href="../../shell/mvp.edit.css?v=83">
+<link rel="stylesheet" href="../../shell/mvp.edit.css?v=84">
 </head><body>
 <div id="app"><main id="main"><div id="screen" data-screen="builder"></div></main></div>
 <script type="module">
 // THE WHOLE BUILDER, template mode, with nothing saved: a tool for looking.
-const m = await import("../../shell/mvp.flow.js?v=83");
+const m = await import("../../shell/mvp.flow.js?v=84");
 window.handle = m.mountBuilder(document.getElementById("screen"), {
   mode: "template", close: () => {}, labelFor: (e) => e, say: (t) => { window.said = t; console.log("SAY", t); },
 });

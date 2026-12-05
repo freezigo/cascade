@@ -73,7 +73,7 @@ export function mountFlows(root, on) {
     root.innerHTML = "";
 
     const bar = el("div", "bar");
-    bar.appendChild(button("act", "‹ Back", () => on.close()));
+    bar.appendChild(button("act pill", "‹ Back", () => on.close()));
     root.appendChild(bar);
     const head = el("div", "head-block");
     const left = el("div", "");
@@ -231,7 +231,7 @@ export function mountBuilder(root, on) {
 
   root.innerHTML = "";
   const bar = el("div", "bar");
-  bar.appendChild(button("act", "‹ Back", () => on.close()));
+  bar.appendChild(button("act pill", "‹ Back", () => on.close()));
   const head = el("div", "head-block");
   const left = el("div", "");
   const kicker = el("div", "kicker", MODE_HEAD[mode][0]);

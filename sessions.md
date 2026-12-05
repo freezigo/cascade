@@ -4766,3 +4766,13 @@ Links sent before build 82 are PKCE links and stay broken: ask for a new one.
 - Open steps use the app's own accent (orange) where the wireframe showed blue.
 - The palette adds by click; dragging a type onto the canvas was not built.
 
+---
+
+## Session 168 — 5 December 2026
+
+**Every button looks like one.** Shell 84. His call: "anything that is a button should show like one."
+
+`.act.pill` was drawn as a box only inside `.alarm-acts`, so the canvas palette (+ Step, + Question, + Repeat), the step and arrow panels (Stop repeating, Delete step, Straighten, Delete arrow) and the templates list read as captions. It is a box everywhere now (`mvp.chrome.css`), and the primary action (Save template, Start the workflow, Save changes) keeps its orange fill, which the old rule had been overriding. The workflow screens' Back is a button too.
+
+Also his call this session: the old address `freezigo-raj.github.io/cascade` gets no more builds; it stays on 82 with its "has moved" strip.
+

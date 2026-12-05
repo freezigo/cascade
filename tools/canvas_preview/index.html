@@ -1,14 +1,14 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="../../shell/mvp.edit.css?v=83">
+<link rel="stylesheet" href="../../shell/mvp.edit.css?v=84">
 <style>body{margin:0;background:var(--paper)} #app{max-width:1400px;margin:0 auto;padding:20px}</style>
 </head><body>
 <div id="app"><main id="main"><div id="screen" data-screen="builder"></div></main></div>
 <script type="module">
 // A LOOK AT THE CANVAS WITHOUT A SIGN-IN: the canvas alone, fed a run in
 // progress. A tool for seeing it, not a check.
-const { mountCanvas } = await import("../../shell/mvp.canvas.js?v=83");
-const F = await import("../../shell/flow.js?v=83");
+const { mountCanvas } = await import("../../shell/mvp.canvas.js?v=84");
+const F = await import("../../shell/flow.js?v=84");
 let steps = F.autoLayout([
   { key: "s1", title: "Order sensor", state: "done", waits: [] },
   { key: "s2", title: "Check sensor", state: "done", question: "Sensor OK?", answers: ["Yes", "No"], loop_answer: "No", loop_limit: 2, answer: "Yes", waits: [{ step: "s1", on: "done" }, { step: "s2b", on: "done", cycle: true }] },
