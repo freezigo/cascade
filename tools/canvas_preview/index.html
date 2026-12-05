@@ -1,0 +1,37 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../../shell/mvp.edit.css?v=83">
+<style>body{margin:0;background:var(--paper)} #app{max-width:1400px;margin:0 auto;padding:20px}</style>
+</head><body>
+<div id="app"><main id="main"><div id="screen" data-screen="builder"></div></main></div>
+<script type="module">
+// A LOOK AT THE CANVAS WITHOUT A SIGN-IN: the canvas alone, fed a run in
+// progress. A tool for seeing it, not a check.
+const { mountCanvas } = await import("../../shell/mvp.canvas.js?v=83");
+const F = await import("../../shell/flow.js?v=83");
+let steps = F.autoLayout([
+  { key: "s1", title: "Order sensor", state: "done", waits: [] },
+  { key: "s2", title: "Check sensor", state: "done", question: "Sensor OK?", answers: ["Yes", "No"], loop_answer: "No", loop_limit: 2, answer: "Yes", waits: [{ step: "s1", on: "done" }, { step: "s2b", on: "done", cycle: true }] },
+  { key: "s2b", title: "Reorder sensor", state: "skipped", waits: [{ step: "s2", on: "done", answer: "No" }] },
+  { key: "s3", title: "Talk to customer", state: "done", answer: "agrees", question: "Customer?", answers: ["agrees", "declines"], waits: [{ step: "s2", on: "done", answer: "Yes" }] },
+  { key: "s4", title: "Send installer", state: "open", doer_email: "ravi@x.in", waits: [{ step: "s3", on: "done", answer: "agrees" }] },
+  { key: "s5", title: "Install in-house", state: "skipped", waits: [{ step: "s3", on: "done", answer: "declines" }] },
+  { key: "s6", title: "Collect + clean data", state: "waiting", repeat_unit: "month", repeat_day: 7, need: 1, waits: [{ step: "s4", on: "done" }, { step: "s5", on: "done" }] },
+  { key: "s7", title: "Escalate", state: "waiting", waits: [{ step: "s2", on: "exhausted" }] },
+]);
+const host = document.getElementById("screen");
+host.style.height = "600px";
+window.cv = mountCanvas(host, {
+  getSteps: () => steps,
+  canLayout: () => true,
+  canConnectFrom: () => true,
+  connectOptions: (a, b) => [{ label: "When done", hint: "then", apply: () => { b.waits.push({ step: a.key, on: "done" }); cv.draw(); } }],
+  stepLook: (s) => ({ open: "open", done: "done", skipped: "gone", waiting: "waiting" })[s.state] ?? "",
+  stepSub: (s) => (s.doer_email || "you") + " · " + F.stepStateWord(s, "2026-12-05T12:00:00+05:30"),
+  arrowLook: (a, from) => from.state === "skipped" ? "dim" : from.state !== "done" ? "" : a.answer ? (from.answer === a.answer ? "on" : "dim") : a.on === "exhausted" ? "dim" : "on",
+  onSelect: (s) => { window.lastSel = s; },
+  onChange: () => {},
+  onDelete: () => {},
+});
+window.steps = () => steps;
+</script></body></html>

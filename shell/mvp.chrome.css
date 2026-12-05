@@ -228,3 +228,152 @@
 .moved-title { font-weight: 700; color: var(--signal-deep); }
 .moved-said { font-size: 13px; line-height: 1.4; color: var(--ink); }
 .moved .go { background: var(--signal); color: var(--sheet); border-color: var(--signal); text-decoration: none; }
+
+/* ------------------------------------------------------- the canvas (167) */
+/* His answers, 5 Dec: one canvas, boxes placed by hand, arrows curved by
+   hand, edited on a computer only. The state colours are the app's own three:
+   pressable (in progress), overdue, and finished, with waiting dashed and the
+   path not taken faded. */
+
+#app:has(#screen[data-screen="builder"]) { max-width: 1560px; }
+@media (min-width: 1180px) {
+  #app:has(#screen[data-screen="builder"]) { display: block; }
+  #app:has(#screen[data-screen="builder"]) #rail,
+  #app:has(#screen[data-screen="builder"]) #aside { display: none; }
+}
+
+.cv-tools { display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--step) * 3); margin-bottom: calc(var(--step) * 2); }
+.cv-tools:empty { display: none; }
+.cv-palette { display: flex; gap: calc(var(--step) * 2); }
+.cv-note { flex: 1 1 260px; margin: 0; }
+
+.cv-body { display: flex; flex-direction: column; gap: calc(var(--step) * 3); margin-bottom: calc(var(--step) * 3); }
+.cv-body-wide { flex-direction: row; align-items: stretch; }
+.cv-host { flex: 1 1 auto; min-width: 0; }
+.cv-side {
+  flex: 0 0 auto;
+  display: flex; flex-direction: column; gap: calc(var(--step) * 2.5);
+  background: var(--sheet);
+  border: 1.5px solid var(--edge);
+  border-radius: var(--r-card);
+  padding: calc(var(--step) * 4);
+}
+.cv-body-wide .cv-side { width: 340px; max-height: 70vh; overflow: auto; }
+.cv-side-head { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--quiet); }
+.cv-field { display: flex; flex-direction: column; gap: var(--step); }
+.cv-field .flow-k { min-width: 0; }
+.cv-row { display: flex; flex-wrap: wrap; gap: calc(var(--step) * 2); }
+.cv-del { align-self: flex-start; color: var(--warn); }
+.cv-arrow-line { font-weight: 600; }
+
+.cv {
+  position: relative;
+  height: 62vh;
+  min-height: 320px;
+  overflow: hidden;
+  background:
+    radial-gradient(circle, rgba(32, 30, 29, 0.12) 1px, transparent 1.2px) 0 0 / 16px 16px,
+    var(--sunk);
+  border-radius: var(--r-card);
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+.cv-layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.cv-lines { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.cv-lines path { pointer-events: none; }
+.cv-lines .cv-hit { pointer-events: stroke; stroke: transparent; stroke-width: 14; fill: none; cursor: pointer; }
+.cv-arrow { fill: none; stroke: rgba(32, 30, 29, 0.55); stroke-width: 1.6; }
+.cv-arrow-cond { stroke: var(--signal-deep); }
+.cv-arrow-on { stroke: var(--ink); stroke-width: 2.6; }
+.cv-arrow-dim { stroke: rgba(32, 30, 29, 0.18); stroke-dasharray: 4 4; }
+.cv-arrow-picked { stroke: var(--signal); stroke-width: 2.8; }
+.cv-head { fill: rgba(32, 30, 29, 0.6); }
+.cv-head-on { fill: var(--ink); }
+.cv-head-dim { fill: rgba(32, 30, 29, 0.2); }
+.cv-ghost { fill: none; stroke: var(--signal); stroke-width: 2; stroke-dasharray: 5 4; }
+
+.cv-box {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex; flex-direction: column; justify-content: center; gap: 2px;
+  padding: 8px 12px;
+  background: var(--sheet);
+  border: 1.5px solid rgba(32, 30, 29, 0.45);
+  border-radius: 12px;
+  cursor: pointer;
+}
+.cv-box-title { font-weight: 600; font-size: 13.5px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-box-sub { font-size: 11.5px; color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-picked { box-shadow: 0 0 0 3px var(--signal-wash), 0 0 0 4.5px var(--signal); }
+.cv-open { border-color: var(--signal); border-width: 2px; background: var(--signal-wash); }
+.cv-late { border-color: var(--warn); border-width: 2px; }
+.cv-done { border-color: rgba(32, 30, 29, 0.25); background: var(--sunk); color: var(--quiet); }
+.cv-waiting { border-style: dashed; }
+.cv-gone { opacity: 0.45; }
+.cv-gone .cv-box-title { text-decoration: line-through; }
+.cv-badge {
+  position: absolute; top: -9px; right: -9px;
+  width: 20px; height: 20px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700;
+  background: var(--sheet); border: 1.5px solid var(--signal); color: var(--signal-deep);
+}
+.cv-badge-q { right: 16px; }
+.cv-handle {
+  position: absolute; right: -8px; top: 50%;
+  width: 14px; height: 14px; margin-top: -7px;
+  border-radius: 50%;
+  background: var(--sheet); border: 2px solid var(--signal);
+  cursor: crosshair;
+}
+.cv-handle:hover { background: var(--signal); }
+
+.cv-labels { position: absolute; left: 0; top: 0; }
+.cv-tag {
+  position: absolute; transform: translate(-50%, -50%);
+  font-size: 11px; font-weight: 600; white-space: nowrap;
+  padding: 1px 7px; border-radius: var(--r-pill);
+  background: var(--sheet); border: 1px solid var(--edge); color: var(--signal-deep);
+  cursor: pointer;
+}
+.cv-tag-on { color: var(--ink); border-color: var(--ink); }
+.cv-tag-dim { opacity: 0.45; }
+.cv-bend {
+  position: absolute; transform: translate(-50%, -50%);
+  width: 14px; height: 14px; border-radius: 50%;
+  background: var(--signal); border: 2px solid var(--sheet);
+  box-shadow: 0 0 0 1.5px var(--signal);
+  cursor: move;
+}
+
+.cv-zoom { position: absolute; right: 10px; bottom: 10px; display: flex; flex-direction: column; gap: 6px; }
+.cv-z {
+  width: 34px; height: 34px; border-radius: 10px;
+  background: var(--sheet); border: 1.5px solid var(--edge);
+  font-size: 16px; color: var(--ink); cursor: pointer;
+}
+
+.cv-menu {
+  position: absolute; z-index: 5; width: 220px;
+  display: flex; flex-direction: column;
+  background: var(--sheet); border: 1.5px solid var(--edge); border-radius: 12px;
+  box-shadow: var(--lift);
+  padding: 6px;
+}
+.cv-menu-head { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--quiet); padding: 4px 8px; }
+.cv-menu-item {
+  display: flex; justify-content: space-between; gap: 8px;
+  text-align: left; font: inherit; font-size: 13px; color: var(--ink);
+  background: none; border: 0; border-radius: 8px; padding: 6px 8px; cursor: pointer;
+}
+.cv-menu-item:hover { background: var(--signal-wash); }
+.cv-menu-hint { color: var(--quiet); font-style: italic; font-size: 12px; }
+.cv-menu-note { font-size: 12.5px; color: var(--quiet); padding: 6px 8px; }
+
+.cv-legend { display: flex; flex-wrap: wrap; gap: calc(var(--step) * 3); font-size: 12px; color: var(--quiet); }
+.cv-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.cv-swatch { display: inline-block; width: 18px; height: 12px; border-radius: 4px; border: 1.5px solid rgba(32, 30, 29, 0.45); background: var(--sheet); }
+.cv-swatch.cv-gone { opacity: 0.45; }
+.cv-field .flow-chips, .cv-side .flow-chips { flex: 0 0 auto; }
+.cv-side .flow-row .flow-select { flex: 1 1 auto; }

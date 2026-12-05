@@ -1,6 +1,8 @@
 -- Cascade — workflows (session 164).
 --
--- RUN THIS IN THE SUPABASE SQL EDITOR BEFORE INSTALLING BUILD 80. It needs
+-- RUN THIS IN THE SUPABASE SQL EDITOR BEFORE INSTALLING BUILD 80, AND AGAIN
+-- BEFORE BUILD 83 (the canvas and the repeating step). Running it again is
+-- the upgrade: every statement in it is safe to repeat. It needs
 -- `migrate_offers.sql` to have been run first, because giving a whole workflow
 -- to somebody rides the hand-off: the trigger at the bottom of this file
 -- listens on `cascade_offer`.
@@ -241,6 +243,41 @@ create table if not exists cascade_step (
   constraint step_loop_needs_question check (loop_answer = '' or question <> '')
 );
 
+-- THE CANVAS AND THE REPEATING STEP (session 167, build 83), added to a table
+-- that may already exist, so each column is its own `add column if not exists`.
+--
+--   box_x, box_y        where the step's box sits on the canvas. Layout only:
+--                       the engine never reads them, and the owner may move a
+--                       box on a step that has started or finished.
+--   repeat_unit         '' (an ordinary step), 'day', 'week' or 'month'. HIS
+--                       ANSWER: a repeating step is a recurring reminder, and
+--                       its arrows out fire once the repeat has ENDED.
+--   repeat_day          the weekday (1 Monday .. 7 Sunday) or the day of the
+--                       month it comes back on. 0 for 'day'.
+--   repeat_until        a local date: the repeat ends once this day is over.
+--   repeat_until_step   a step key in this run: the repeat ends when that step
+--                       is done, his answer ("a step in this workflow").
+--
+-- With neither end set, the repeat runs until its owner stops it, which is the
+-- third end on his slide. The first end to arrive ends it.
+--
+-- AN ARROW'S CURVE is not a column: it rides inside the wait it draws, as
+-- `"bend": [dx, dy]`, and the engine reads only the keys it knows.
+alter table cascade_step add column if not exists box_x integer not null default 0;
+alter table cascade_step add column if not exists box_y integer not null default 0;
+alter table cascade_step add column if not exists repeat_unit text not null default '';
+alter table cascade_step add column if not exists repeat_day integer not null default 0;
+alter table cascade_step add column if not exists repeat_until date;
+alter table cascade_step add column if not exists repeat_until_step text not null default '';
+alter table cascade_step drop constraint if exists step_repeat_known;
+alter table cascade_step add constraint step_repeat_known
+  check (repeat_unit in ('', 'day', 'week', 'month') and repeat_day between 0 and 31);
+-- A REPEATING STEP ASKS NOTHING. Each round is the same reminder; a question
+-- would need an answer that steers a workflow which only moves once it ends.
+alter table cascade_step drop constraint if exists step_repeat_no_question;
+alter table cascade_step add constraint step_repeat_no_question
+  check (repeat_unit = '' or question = '');
+
 create index if not exists cascade_step_run on cascade_step (run_id, pos);
 create index if not exists cascade_step_doer on cascade_step (doer_email, state) where doer_email <> '';
 
@@ -470,6 +507,16 @@ begin
 end;
 $$;
 
+/**
+ * The local calendar day an instant falls on, at a run's offset. An offset is
+ * written `+05:30`, which reads as an interval; it is NOT handed to `at time
+ * zone`, which reads `+05:30` as a POSIX zone and turns the sign round.
+ */
+create or replace function cascade_local_date(p_at timestamptz, p_tz text) returns date
+language sql immutable as $$
+  select ((p_at at time zone 'UTC') + coalesce(nullif(p_tz, ''), '+00:00')::interval)::date
+$$;
+
 /** Open one step: a new round, its start after the delay, its due date. */
 create or replace function cascade_flow_open(p_step uuid, p_now timestamptz) returns void
 language plpgsql security definer set search_path = public, pg_temp as $$
@@ -539,6 +586,28 @@ begin
     for y in select * from cascade_step where run_id = p_run order by pos, key loop
       -- Re-read: an earlier step in this pass may have moved this one.
       select * into y from cascade_step where id = y.id;
+
+      -- A REPEATING STEP ENDS ON ITS DATE OR WHEN ITS NAMED STEP IS DONE,
+      -- whichever comes first; the third end, its owner stopping it, is
+      -- `cascade_step_stop`. Ending it is what lets the steps after it start.
+      -- A named step that finished BEFORE the repeat opened ends it at once:
+      -- the thing it was waiting for has already happened.
+      if y.state = 'open' and y.repeat_unit <> '' then
+        if (y.repeat_until is not null and cascade_local_date(p_now, r.tz) > y.repeat_until)
+           or (y.repeat_until_step <> '' and exists (
+                 select 1 from cascade_step x2
+                  where x2.run_id = p_run and x2.key = y.repeat_until_step
+                    and x2.state = 'done' and x2.fin_seq > y.fin_seq)) then
+          s := cascade_flow_tick_seq(p_run);
+          update cascade_step set state = 'done', fin_seq = s,
+                 done_at = p_now, done_at_offset = r.tz, done_by = '',
+                 updated_at = p_now, updated_at_offset = r.tz
+           where id = y.id;
+          changed := true;
+        end if;
+        continue;
+      end if;
+
       if y.state in ('open', 'cancelled') then continue; end if;
 
       n := jsonb_array_length(y.waits);
@@ -672,6 +741,11 @@ begin
   -- and the phone asking again; the thing he asked for is true.
   if s.state = 'done' then return; end if;
   if s.state <> 'open' then raise exception 'cascade_step_done: the step is %', s.state; end if;
+  -- A REPEATING STEP IS NOT FINISHED BY DOING ONE ROUND OF IT. Each round is
+  -- the doer's own repeating task; the step ends on its date, on its named
+  -- step, or when its owner stops it. A phone that reports a round anyway is
+  -- told yes and nothing moves.
+  if s.repeat_unit <> '' then return; end if;
   if s.question <> '' then
     if ans = '' then raise exception 'cascade_step_done: "%" needs an answer', s.question; end if;
     if not (s.answers ? ans) then raise exception 'cascade_step_done: "%" is not one of its answers', ans; end if;
@@ -731,6 +805,54 @@ begin
 end;
 $$;
 
+/** HIS THIRD END FOR A REPEAT: its owner stops it, and the steps after it start. */
+create or replace function cascade_step_stop(p_step uuid, p_offset text) returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare s cascade_step; r cascade_run; q integer;
+begin
+  select * into s from cascade_step where id = p_step for update;
+  if not found then raise exception 'cascade_step_stop: no such step'; end if;
+  select * into r from cascade_run where id = s.run_id for update;
+  if r.owner <> auth.uid() then raise exception 'cascade_step_stop: not your workflow'; end if;
+  if r.state <> 'running' then raise exception 'cascade_step_stop: the workflow is %', r.state; end if;
+  if s.repeat_unit = '' then raise exception 'cascade_step_stop: "%" does not repeat', s.title; end if;
+  if s.state <> 'open' then return; end if;
+  perform set_config('cascade.engine', 'on', true);
+  q := cascade_flow_tick_seq(r.id);
+  update cascade_step set state = 'done', fin_seq = q,
+         done_at = now(), done_at_offset = coalesce(p_offset, r.tz), done_by = cascade_my_email(),
+         updated_at = now(), updated_at_offset = coalesce(p_offset, r.tz)
+   where id = p_step;
+  perform cascade_flow_settle(r.id, now());
+end;
+$$;
+
+/**
+ * THE OWNER TAKES OUT A STEP SOMEBODY IS WORKING ON, his answer: it goes at
+ * once and its doer is told. The row stays, cancelled, because it happened: the
+ * doer's app reads `cancelled`, closes his task and says why. A step that has
+ * not started is simply deleted by the owner; the guard allows that.
+ */
+create or replace function cascade_step_cancel(p_step uuid, p_offset text) returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare s cascade_step; r cascade_run; q integer;
+begin
+  select * into s from cascade_step where id = p_step for update;
+  if not found then raise exception 'cascade_step_cancel: no such step'; end if;
+  select * into r from cascade_run where id = s.run_id for update;
+  if r.owner <> auth.uid() then raise exception 'cascade_step_cancel: not your workflow'; end if;
+  if r.state <> 'running' then raise exception 'cascade_step_cancel: the workflow is %', r.state; end if;
+  if s.state = 'cancelled' then return; end if;
+  if s.state <> 'open' then raise exception 'cascade_step_cancel: only a step in progress is cancelled; this one is %', s.state; end if;
+  perform set_config('cascade.engine', 'on', true);
+  q := cascade_flow_tick_seq(r.id);
+  update cascade_step set state = 'cancelled', fin_seq = q,
+         updated_at = now(), updated_at_offset = coalesce(p_offset, r.tz)
+   where id = p_step;
+  perform cascade_flow_settle(r.id, now());
+end;
+$$;
+
 /**
  * OVERDUE, WHICH NEEDS A CLOCK AND NOT A PRESS. An open step past its due date
  * is marked overdue once per round, and anything waiting on that (escalation:
@@ -760,6 +882,15 @@ begin
     update cascade_step set overdue_seq = q, overdue_round = round where id = y.id;
     moved := moved + 1;
     if not (y.run_id = any(runs)) then runs := runs || y.run_id; end if;
+  end loop;
+  -- A REPEAT WHOSE LAST DAY IS OVER ends on the clock too, for the same
+  -- reason overdue does: nobody presses anything on the day it ends.
+  for rid in
+    select distinct s.run_id from cascade_step s join cascade_run r on r.id = s.run_id
+     where r.state = 'running' and s.state = 'open' and s.repeat_unit <> ''
+       and s.repeat_until is not null and cascade_local_date(now(), r.tz) > s.repeat_until
+  loop
+    if not (rid = any(runs)) then runs := runs || rid; end if;
   end loop;
   foreach rid in array runs loop
     perform cascade_flow_settle(rid, now());
@@ -836,12 +967,16 @@ revoke all on function cascade_step_done(uuid, text, text) from public, anon;
 revoke all on function cascade_run_close(uuid, text)       from public, anon;
 revoke all on function cascade_run_settle(uuid)            from public, anon;
 revoke all on function cascade_flow_tick()                 from public, anon;
+revoke all on function cascade_step_stop(uuid, text)       from public, anon;
+revoke all on function cascade_step_cancel(uuid, text)     from public, anon;
 
 grant execute on function cascade_run_start(uuid, text)        to authenticated;
 grant execute on function cascade_step_done(uuid, text, text)  to authenticated;
 grant execute on function cascade_run_close(uuid, text)        to authenticated;
 grant execute on function cascade_run_settle(uuid)             to authenticated;
 grant execute on function cascade_flow_tick()                  to authenticated;
+grant execute on function cascade_step_stop(uuid, text)        to authenticated;
+grant execute on function cascade_step_cancel(uuid, text)      to authenticated;
 
 -- ===========================================================================
 -- THE FIVE-MINUTE CLOCK, IF THERE IS ONE. `pg_cron` is switched on in the

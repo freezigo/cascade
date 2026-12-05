@@ -155,12 +155,24 @@ export async function collect(complete) {
       console.warn("flow: step not added —", e?.message ?? e);
     }
   }
+  // HIS ANSWER, 5 DEC: A STEP THE OWNER MOVES OR TAKES OUT GOES AT ONCE, AND
+  // ITS DOER IS TOLD. Each removal and cancel says why, in one line.
+  const stepOf = (t) => steps.find((x) => x.id === t.step_id);
   for (const t of p.remove) {
     await tasks.remove(t.id).catch(() => {});
+    if (complete) tell(`"${t.title}" was moved off your list by the workflow's owner.`);
     wrote = true;
   }
   for (const t of p.cancel) {
     await tasks.update(t.id, alarmCleared({ ...t, task_state: "cancelled", closed_at: now, updated_at: now })).catch(() => {});
+    const s = stepOf(t);
+    if (s?.state === "done" && s.repeat_unit) tell(`"${t.title}" has stopped repeating: its workflow moved on.`);
+    else if (s?.state === "cancelled") tell(`"${t.title}" was cancelled in its workflow.`);
+    wrote = true;
+  }
+  for (const { task: t, title } of p.retitle) {
+    const words = title.toLowerCase().replace(/\s+/g, " ");
+    await tasks.update(t.id, { ...t, title, raw_text: title, normalised: words, updated_at: now }).catch(() => {});
     wrote = true;
   }
   for (const t of p.finish) {
@@ -381,12 +393,11 @@ export async function editRun(run, after, title) {
   const now = nowLocal();
   const plan = F.editPlan(before, after, { runId: run.id, now, ids: () => crypto.randomUUID() });
   if (plan.refused.length) {
-    return { ok: false, why: `"${plan.refused[0].title}" has started, so it cannot be taken out. Close the workflow instead.` };
+    return { ok: false, why: `"${plan.refused[0].title}" has finished, so it stays: it is part of what happened.` };
   }
-  for (const s of plan.remove) {
-    const { error } = await sb.from("cascade_step").delete().eq("id", s.id);
-    if (error) return { ok: false, why: why(error) };
-  }
+  // CHANGES FIRST, removals after: a step whose arrow from a removed step is
+  // taken away must have lost that arrow before the step it pointed from goes,
+  // or a wait on a missing step would count as met.
   for (const s of plan.change) {
     const row = F.rowOf(s, ["pos", ...F.STEP_DEFINITION, "updated_at"], F.INSTANTS.step);
     delete row.key;
@@ -395,6 +406,14 @@ export async function editRun(run, after, title) {
   }
   if (plan.add.length) {
     const { error } = await sb.from("cascade_step").insert(plan.add.map((s) => F.rowOf(s, STEP_SENT, F.INSTANTS.step)));
+    if (error) return { ok: false, why: why(error) };
+  }
+  for (const s of plan.remove) {
+    const { error } = await sb.from("cascade_step").delete().eq("id", s.id);
+    if (error) return { ok: false, why: why(error) };
+  }
+  for (const s of plan.cancel) {
+    const { error } = await sb.rpc("cascade_step_cancel", { p_step: s.id, p_offset: offset() });
     if (error) return { ok: false, why: why(error) };
   }
   const name = String(title ?? "").trim();
@@ -408,6 +427,16 @@ export async function editRun(run, after, title) {
     const { error } = await sb.rpc("cascade_run_settle", { p_run: run.id });
     if (error) return { ok: false, why: why(error) };
   }
+  await refresh().catch(() => {});
+  return { ok: true };
+}
+
+/** His third end for a repeat: the owner stops it, and the steps after it start. */
+export async function stopRepeat(step) {
+  const sb = client();
+  if (!sb) return { ok: false, why: "No Supabase project is configured." };
+  const { error } = await sb.rpc("cascade_step_stop", { p_step: step.id, p_offset: offset() });
+  if (error) return { ok: false, why: why(error) };
   await refresh().catch(() => {});
   return { ok: true };
 }

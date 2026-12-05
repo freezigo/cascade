@@ -27,6 +27,7 @@ const { ask } = await import(`./mvp.dialog.js${v}`);
 const F = await import(`./flow.js${v}`);
 const B = await import(`./flow.bridge.js${v}`);
 const people = await import(`./people.bridge.js${v}`);
+const { mountCanvas } = await import(`./mvp.canvas.js${v}`);
 
 const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MO = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -182,24 +183,49 @@ const MODE_HEAD = {
   run: ["WORKFLOW", "Workflow"],
 };
 
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/**
+ * THE COMPUTER, his answer: "the whole canvas is only editable on computer".
+ * A fine pointer and room for the canvas beside its panel. A phone, and the
+ * APK on one, views the drawing and edits a step's details only.
+ */
+const onComputer = () => matchMedia("(pointer: fine)").matches && window.innerWidth >= 900;
+
+/**
+ * THE BUILDER, ONE CANVAS (session 167, build 83, his answers of 5 Dec).
+ *
+ * A workflow is steps and arrows and nothing else. An arrow is a wait drawn
+ * from the step waited on: "when done", "when the answer is ___", "when late",
+ * or "when the go-back limit is reached". Parallel is two arrows out of one
+ * step; a join is the step they meet at, set to wait for all or for any one.
+ * Going back is an arrow with an answer that points back round a loop.
+ *
+ * Mid-flow: what has happened is locked; what has not may change. The rules
+ * are `F.STARTED_EDITABLE` and `F.editPlan`; this screen only offers what
+ * they will accept.
+ */
 export function mountBuilder(root, on) {
   const mode = on.mode;
+  const computer = onComputer();
   let steps = [];
   let flowId = on.flowId ?? null;
   let runRec = null;
   let taskRec = null;
   let giveMode = "me";
   let busy = false;
-  let contactCards = [];
-  // Words that show a step's title somewhere other than its own box, updated in
-  // place as it is typed. Keyed by step key.
-  let labels = new Map();
-  // Selects whose options depend on another step's answers, rebuilt in place
-  // when those answers change. A select holds no caret.
-  let rebuilders = [];
+  let dirty = false;
+  let sel = null;
+  let canvas = null;
 
-  const finished = () => runRec && (runRec.state === "done" || runRec.state === "closed");
-  const locked = (s) => mode === "run" && (finished() || (s.state && s.state !== "waiting"));
+  const finished = () => Boolean(runRec && (runRec.state === "done" || runRec.state === "closed"));
+  /** The engine has acted on it: only `F.STARTED_EDITABLE` may change. */
+  const started = (s) => mode === "run" && Boolean(s?.state) && s.state !== "waiting";
+  const fullEdit = (s) => !finished() && !started(s);
+  const over = (s) => ["done", "skipped", "cancelled"].includes(s?.state);
+  const canLayout = () => computer && !finished() && !(mode === "run" && !runRec);
+  const nameOf = (s) => s?.title || "Untitled step";
+  const byKey = (k) => steps.find((s) => s.key === k);
 
   // ------------------------------------------------------------- skeleton
 
@@ -225,17 +251,18 @@ export function mountBuilder(root, on) {
   giveBox.setAttribute("list", "flow-people");
   const peopleList = el("datalist", "");
   peopleList.id = "flow-people";
-  const cards = el("div", "flow-cards");
-  const addBtn = button("act pill flow-add", "+ Add a step", () => {
-    steps.push(F.blankStep(F.nextKey(steps)));
-    drawCards();
-  });
+
+  const tools = el("div", "cv-tools");
+  const body = el("div", "cv-body" + (computer ? " cv-body-wide" : ""));
+  const host = el("div", "cv-host");
+  const side = el("div", "cv-side");
   const problemsBox = el("div", "flow-problems");
+  body.append(host, side);
   const acts = el("div", "alarm-acts flow-acts");
 
-  root.append(bar, head, status, titleLabel, titleBox, pickRow, ownerRow, cards, addBtn, problemsBox, acts, peopleList);
+  root.append(bar, head, status, titleLabel, titleBox, pickRow, ownerRow, tools, body, problemsBox, acts, peopleList);
 
-  titleBox.addEventListener("input", () => paintProblems());
+  titleBox.addEventListener("input", () => { dirty = true; paintProblems(); });
   giveBox.addEventListener("input", () => paintProblems());
 
   // ------------------------------------------------------------ problems
@@ -252,322 +279,470 @@ export function mountBuilder(root, on) {
   }
 
   function paintProblems() {
-    const list = problems();
+    const list = finished() ? [] : problems();
     problemsBox.innerHTML = "";
     for (const p of list) problemsBox.appendChild(el("div", "flow-problem", p));
     const save = acts.querySelector("[data-save]");
     if (save) save.disabled = Boolean(list.length) || busy;
   }
 
-  function refreshLabels(step) {
-    for (const node of labels.get(step.key) ?? []) node.textContent = nameOf(step);
-    for (const r of rebuilders) r();
-  }
-
-  const nameOf = (s) => s.title || `Step ${steps.indexOf(s) + 1}`;
-
-  // --------------------------------------------------------------- cards
-
-  function drawCards() {
-    labels = new Map();
-    rebuilders = [];
-    cards.innerHTML = "";
-    steps.forEach((s, i) => cards.appendChild(cardOf(s, i)));
-    addBtn.style.display = finished() ? "none" : "";
+  function changed(what) {
+    dirty = true;
+    if (what !== "move") drawSide();
     paintProblems();
   }
 
-  function label(step, node) {
-    if (!labels.has(step.key)) labels.set(step.key, []);
-    labels.get(step.key).push(node);
-    return node;
+  // --------------------------------------------------------------- tools
+
+  function drawTools() {
+    tools.innerHTML = "";
+    if (finished()) return;
+    if (!computer) {
+      tools.appendChild(el("div", "alarm-note cv-note",
+        "On a phone the drawing is fixed. Tap a step to change its name, its doer or its due date. Add steps and draw arrows on a computer."));
+      return;
+    }
+    const add = el("div", "cv-palette");
+    add.append(
+      button("act pill", "+ Step", () => addStep("step")),
+      button("act pill", "+ Question", () => addStep("question")),
+      button("act pill", "+ Repeat", () => addStep("repeat")),
+    );
+    tools.append(add, el("div", "alarm-note cv-note",
+      "Drag a box to move it. Drag from the dot on its right edge to another box to draw an arrow. Click an arrow, then drag its middle dot to curve it. Delete removes what is picked."));
   }
 
-  function numberBox(value, onChange, disabled) {
-    const n = el("input", "num flow-num");
-    n.type = "number";
-    n.min = "0";
-    n.inputMode = "numeric";
-    n.value = String(value ?? 0);
+  /**
+   * WHERE A NEW BOX GOES: to the right of the step picked, as the next one
+   * usually is, or in the middle of the view; then down until it covers no
+   * other box.
+   */
+  function freeSpot() {
+    const picked = sel?.type === "step" ? byKey(sel.key) : null;
+    let at = picked ? { x: picked.box_x + F.BOX_W + 72, y: picked.box_y } : canvas.centre();
+    const hits = (p) => steps.some((o) => Math.abs(o.box_x - p.x) < F.BOX_W + 16 && Math.abs(o.box_y - p.y) < F.BOX_H + 16);
+    for (let i = 0; i < 40 && hits(at); i++) at = { x: at.x, y: at.y + F.BOX_H + 32 };
+    return at;
+  }
+
+  function addStep(kind, x, y) {
+    const s = F.blankStep(F.nextKey(steps));
+    const at = x === undefined ? freeSpot() : { x, y };
+    s.box_x = at.x;
+    s.box_y = at.y;
+    if (kind === "question") { s.question = "Which way?"; s.answers = ["Yes", "No"]; }
+    if (kind === "repeat") { s.repeat_unit = "week"; s.repeat_day = 1; }
+    steps.push(s);
+    sel = { type: "step", key: s.key };
+    canvas.pick(sel);
+    canvas.reveal(s);
+    changed();
+    side.querySelector(".cv-f-title")?.focus();
+  }
+
+  // ------------------------------------------------------------ arrows
+
+  /**
+   * WHAT A DROPPED ARROW MAY MEAN, from these two steps. An arrow back round a
+   * loop can only be a go-back: it needs an answer, and the step it leaves
+   * goes back on that answer a set number of times.
+   */
+  function connectOptions(from, to) {
+    if (mode === "run" && started(to)) {
+      return [{ note: `"${nameOf(to)}" has already started, so nothing new can lead into it.` }];
+    }
+    const circle = F.closesCircle(steps, from.key, to.key);
+    const out = [];
+    const add = (wait, label, hint) => out.push({ label, hint, apply: () => addArrow(from, to, wait) });
+    if (!circle) add({ step: from.key, on: "done" }, "When done", "then");
+    for (const a of from.question ? from.answers ?? [] : []) {
+      add({ step: from.key, on: "done", answer: a }, `When the answer is ${a}`, circle ? "go back" : "if / else");
+    }
+    if (!circle && !from.repeat_unit) add({ step: from.key, on: "overdue" }, "When late", from.due_base === "none" ? "give it a due date" : "escalate");
+    if (from.loop_answer) add({ step: from.key, on: "exhausted" }, "When the go-back limit is reached", "the way out");
+    if (circle && !from.question) {
+      out.push({ note: `An arrow back to an earlier step goes back on an answer. Make "${nameOf(from)}" a question first.` });
+    }
+    return out;
+  }
+
+  function addArrow(from, to, wait) {
+    const sig = (w) => `${w.step}|${w.on}|${w.answer ?? ""}`;
+    if ((to.waits ?? []).some((w) => sig(w) === sig(wait))) { on.say?.("That arrow is already there."); return; }
+    to.waits = [...(to.waits ?? []), wait];
+    syncLoop(from);
+    sel = { type: "arrow", to: to.key, index: to.waits.length - 1 };
+    canvas.pick(sel);
+    changed();
+  }
+
+  /**
+   * THE GO-BACK ANSWER FOLLOWS THE ARROWS. A step goes back on the answer its
+   * loop-closing arrow carries, a set number of times; with no such arrow it
+   * does not go back at all.
+   */
+  function syncLoop(from) {
+    if (!from) return;
+    const back = F.arrowsOf(steps).filter((a) => a.from === from.key && a.cycle && a.answer);
+    if (!back.length) { from.loop_answer = ""; from.loop_limit = 0; return; }
+    if (!back.some((a) => a.answer === from.loop_answer)) from.loop_answer = back[0].answer;
+    if (!(from.loop_limit >= 1)) from.loop_limit = 2;
+  }
+
+  function arrowAt(s) {
+    const to = byKey(s.to);
+    const w = to?.waits?.[s.index];
+    if (!w) return null;
+    const a = F.arrowsOf(steps).find((x) => x.to === s.to && x.index === s.index);
+    return { to, wait: w, from: byKey(w.step), arrow: a };
+  }
+
+  // ------------------------------------------------------------- delete
+
+  async function deleteSel(s) {
+    if (finished()) return;
+    if (s.type === "arrow") {
+      const at = arrowAt(s);
+      if (!at) return;
+      if (mode === "run" && started(at.to)) { on.say?.(`"${nameOf(at.to)}" has started, so what led into it stays.`); return; }
+      at.to.waits.splice(s.index, 1);
+      syncLoop(at.from);
+      sel = null;
+      canvas.pick(null);
+      changed();
+      return;
+    }
+    const st = byKey(s.key);
+    if (!st) return;
+    if (mode === "run" && (st.state === "done" || st.state === "cancelled")) {
+      on.say?.(`"${nameOf(st)}" has finished, so it stays: it is part of what happened.`);
+      return;
+    }
+    if (mode === "run" && st.state === "open") {
+      const who = F.doerOf(st);
+      const ok = await ask([
+        `Take "${nameOf(st)}" out now?`,
+        `It is in progress. It comes off ${who === B.myEmail() ? "your" : `${on.labelFor?.(who) ?? who}'s`} list when you save, and they are told.`,
+      ], "Take it out");
+      if (!ok) return;
+    }
+    steps = steps.filter((x) => x.key !== st.key);
+    for (const x of steps) {
+      x.waits = (x.waits ?? []).filter((w) => w.step !== st.key);
+      if (x.repeat_until_step === st.key) x.repeat_until_step = "";
+    }
+    for (const x of steps) syncLoop(x);
+    sel = null;
+    canvas.pick(null);
+    changed();
+  }
+
+  // -------------------------------------------------------------- looks
+
+  function stepLook(s) {
+    if (mode !== "run" || !s.state) return "";
+    if (s.state === "open") {
+      if (!s.repeat_unit && s.due_at && Date.parse(s.due_at) < Date.parse(nowLocal())) return "late";
+      return "open";
+    }
+    if (s.state === "done") return "done";
+    if (s.state === "skipped" || s.state === "cancelled") return "gone";
+    return "waiting";
+  }
+
+  function stepSub(s) {
+    const who = F.normalise(s.doer_email);
+    const me = B.myEmail();
+    const owner = mode === "run" ? F.normalise(runRec?.owner_email) : me;
+    const name = !who ? (owner === me ? "you" : on.labelFor?.(owner) ?? "owner")
+      : who === me ? "you" : on.labelFor?.(who) ?? who;
+    const parts = [name];
+    if (mode === "run" && s.state) parts.push(F.stepStateWord(s, nowLocal()));
+    else if (s.repeat_unit) parts.push(F.repeatWords(s, steps).split(",")[0]);
+    return parts.join(" · ");
+  }
+
+  /** On a run: the path taken in bold, the paths that never will be faded. */
+  function arrowLook(a, from) {
+    if (mode !== "run" || !from?.state) return "";
+    if (from.state === "skipped" || from.state === "cancelled") return "dim";
+    if (from.state !== "done") return "";
+    if (a.on === "exhausted") return from.exhausted ? "on" : "dim";
+    if (a.on === "overdue") return "";
+    if (a.answer) return from.answer === a.answer ? "on" : "dim";
+    return "on";
+  }
+
+  // --------------------------------------------------------------- side
+
+  function field(labelText, node) {
+    const row = el("label", "cv-field");
+    row.append(el("span", "flow-k", labelText), node);
+    return row;
+  }
+
+  function input(cls, value, onInput, { type = "text", disabled = false, placeholder = "" } = {}) {
+    const n = el("input", `flow-step-title ${cls}`);
+    n.type = type;
+    n.value = value ?? "";
+    n.placeholder = placeholder;
     n.disabled = Boolean(disabled);
-    // `change`, not `input` (session 124): a repaint per digit rebuilt the
-    // field under the caret.
-    n.addEventListener("change", () => onChange(Math.max(0, Math.trunc(Number(n.value) || 0))));
+    n.addEventListener(type === "date" || type === "number" ? "change" : "input", () => onInput(n.value));
     return n;
   }
 
-  function unitSelect(unit, onChange, disabled) {
-    const sel = el("select", "flow-select");
-    for (const u of ["minutes", "hours", "days"]) {
-      const o = el("option", "", u);
-      o.value = u;
-      if (u === unit) o.selected = true;
-      sel.appendChild(o);
+  function chips(options, current, onPick, disabled) {
+    const row = el("div", "taps flow-chips");
+    for (const [value, text] of options) {
+      const c = button("chip" + (value === current ? " on" : ""), text, () => { if (!disabled) onPick(value); });
+      c.disabled = Boolean(disabled);
+      row.appendChild(c);
     }
-    sel.disabled = Boolean(disabled);
-    sel.addEventListener("change", () => onChange(sel.value));
-    return sel;
+    return row;
   }
 
-  function cardOf(s, i) {
-    const lock = locked(s);
-    const all = finished();
-    const card = el("div", "alarm-item flow-card" + (lock ? " flow-locked" : ""));
-
-    // ---- the head: number, state, and the three moves
-    const top = el("div", "flow-card-top");
-    top.appendChild(el("span", "flow-step-no", `Step ${i + 1}`));
-    if (mode === "run" && s.state) {
-      const word = F.stepStateWord(s, nowLocal());
-      top.appendChild(el("span", "flow-state flow-state-" + s.state, word));
+  function drawSide() {
+    side.innerHTML = "";
+    if (sel?.type === "step" && byKey(sel.key)) { stepPanel(byKey(sel.key)); return; }
+    if (sel?.type === "arrow" && arrowAt(sel)) { arrowPanel(arrowAt(sel)); return; }
+    sel = null;
+    side.appendChild(el("div", "cv-side-head", mode === "run" ? "This run" : "Nothing picked"));
+    side.appendChild(el("div", "alarm-note", computer
+      ? "Click a step or an arrow to change it. Double-click the canvas to add a step there."
+      : "Tap a step to see it and change its details."));
+    if (mode === "run") {
+      const key = el("div", "cv-legend");
+      for (const [cls, words] of [["done", "done"], ["open", "in progress"], ["late", "overdue"], ["waiting", "waiting"], ["gone", "skipped or cancelled"]]) {
+        const item = el("span", "cv-legend-item");
+        item.append(el("span", `cv-swatch cv-${cls}`), el("span", "", words));
+        key.appendChild(item);
+      }
+      side.appendChild(key);
     }
-    if (!lock && !all) {
-      const moves = el("span", "flow-moves");
-      if (i > 0) moves.appendChild(button("act", "↑", () => { [steps[i - 1], steps[i]] = [steps[i], steps[i - 1]]; drawCards(); }));
-      if (i < steps.length - 1) moves.appendChild(button("act", "↓", () => { [steps[i + 1], steps[i]] = [steps[i], steps[i + 1]]; drawCards(); }));
-      moves.appendChild(button("act danger", "✕", () => {
-        const key = s.key;
-        steps.splice(i, 1);
-        for (const y of steps) y.waits = (y.waits ?? []).filter((w) => w.step !== key);
-        drawCards();
-      }));
-      top.appendChild(moves);
-    }
-    card.appendChild(top);
+  }
 
-    // ---- title and who
-    const title = el("input", "flow-step-title");
-    title.type = "text";
-    title.placeholder = "What is done in this step";
-    title.value = s.title ?? "";
-    title.disabled = all;
-    title.addEventListener("input", () => { s.title = title.value; refreshLabels(s); paintProblems(); });
-    card.appendChild(title);
+  function stepPanel(s) {
+    const full = fullEdit(s);
+    const live = !finished() && !over(s);
+    const design = full && computer;
+    const kind = s.repeat_unit ? "repeat" : s.question ? "question" : "step";
 
-    const whoRow = el("div", "flow-row");
-    whoRow.appendChild(el("span", "flow-k", "Who"));
-    const who = el("input", "flow-who");
-    who.type = "email";
-    who.placeholder = "blank = whoever owns the workflow";
+    const top = el("div", "cv-side-head", mode === "run" && s.state ? `Step · ${F.stepStateWord(s, nowLocal())}` : "Step");
+    side.appendChild(top);
+
+    side.appendChild(field("Name", input("cv-f-title", s.title, (val) => { s.title = val; canvas.draw(); changed("move"); },
+      { disabled: finished(), placeholder: "e.g. Check sensor" })));
+    const who = input("cv-f-who", s.doer_email, (val) => { s.doer_email = val; canvas.draw(); changed("move"); },
+      { type: "email", disabled: !live, placeholder: "their email, or empty for the owner" });
     who.setAttribute("list", "flow-people");
-    who.value = s.doer_email ?? "";
-    who.disabled = all;
-    who.addEventListener("input", () => { s.doer_email = who.value; paintProblems(); });
-    whoRow.appendChild(who);
-    card.appendChild(whoRow);
-
-    if (mode === "run" && (s.due_at || s.done_at)) {
-      const facts = [];
-      if (s.due_at && s.state !== "done") facts.push(`due ${fmtWhen(s.due_at)}`);
-      if (s.done_at) facts.push(`finished ${fmtWhen(s.done_at)}${s.done_by ? ` by ${on.labelFor(s.done_by)}` : ""}`);
-      card.appendChild(el("div", "alarm-note", facts.join(" · ")));
+    side.appendChild(field("Who does it", who));
+    if (mode === "run" && s.state === "open" && F.normalise(s.doer_email) !== F.normalise(original.get(s.key)?.doer_email ?? s.doer_email)) {
+      side.appendChild(el("div", "alarm-note", "Saved, it comes off the old doer's list and they are told."));
     }
 
-    if (lock) {
-      // STARTED OR FINISHED: what it waited on is history. Read back as words.
-      if ((s.waits ?? []).length) {
-        card.appendChild(el("div", "alarm-note",
-          "Started after " + s.waits.map((w) => F.waitWords(w, steps)).join(", ")));
-      }
-      if (s.question) card.appendChild(el("div", "alarm-note", `Asks: ${s.question} (${(s.answers ?? []).join(", ")})`));
-      return card;
+    if (design) {
+      side.appendChild(field("Kind", chips([["step", "Step"], ["question", "Question"], ["repeat", "Repeat"]], kind, (k) => {
+        if (k === "step") { s.question = ""; s.answers = []; s.loop_answer = ""; s.loop_limit = 0; s.repeat_unit = ""; }
+        if (k === "question") { s.repeat_unit = ""; if (!s.question) { s.question = "Which way?"; s.answers = ["Yes", "No"]; } }
+        if (k === "repeat") { s.question = ""; s.answers = []; s.loop_answer = ""; s.loop_limit = 0; s.repeat_unit = s.repeat_unit || "week"; s.repeat_day = s.repeat_day || 1; }
+        canvas.draw();
+        changed();
+      })));
+    } else if (kind !== "step") {
+      side.appendChild(el("div", "alarm-note", kind === "repeat" ? `Repeats ${F.repeatWords(s, steps)}.` : `Asks: ${s.question} (${(s.answers ?? []).join(", ")})`));
     }
 
-    // ---- starts after
-    const afterRow = el("div", "flow-row flow-after");
-    afterRow.appendChild(el("span", "flow-k", "Starts after"));
-    const chips = el("div", "taps flow-chips");
-    const others = steps.filter((x) => x !== s);
-    if (!others.length) chips.appendChild(el("span", "quiet", "nothing: it starts first"));
-    for (const x of others) {
-      const on_ = (s.waits ?? []).some((w) => w.step === x.key);
-      const chip = button("chip" + (on_ ? " on" : ""), "", () => {
-        if (on_) s.waits = s.waits.filter((w) => w.step !== x.key);
-        else s.waits = [...(s.waits ?? []), { step: x.key, on: "done" }];
-        if (s.need > s.waits.length) s.need = 0;
-        drawCards();
-      });
-      chip.appendChild(label(x, el("span", "", nameOf(x))));
-      chips.appendChild(chip);
+    if (kind === "question" && design) {
+      side.appendChild(field("Question", input("cv-f-q", s.question, (val) => { s.question = val; changed("move"); })));
+      side.appendChild(field("Answers", input("cv-f-a", (s.answers ?? []).join(", "), (val) => {
+        s.answers = F.answersFrom(val);
+        canvas.draw();
+        changed("move");
+      }, { placeholder: "e.g. agrees, declines, wants a call" })));
+      side.appendChild(el("div", "alarm-note", "Each answer can have its own arrow out. Draw one per path; there can be as many as you need."));
     }
-    afterRow.appendChild(chips);
-    card.appendChild(afterRow);
 
-    for (const w of s.waits ?? []) {
-      const x = steps.find((y) => y.key === w.step);
-      if (!x) continue;
-      const row = el("div", "flow-row flow-wait");
-      row.appendChild(label(x, el("span", "flow-k", nameOf(x))));
-      const sel = el("select", "flow-select");
-      const fill = () => {
-        const cur = `${w.on}|${w.answer ?? ""}`;
-        sel.innerHTML = "";
-        const opts = [["done|", "is done"]];
-        if (x.question) for (const a of x.answers ?? []) opts.push([`done|${a}`, `is answered ${a}`]);
-        if (x.due_base !== "none") opts.push(["overdue|", "is overdue"]);
-        if (x.loop_answer) opts.push(["exhausted|", "reaches its limit"]);
-        for (const [val, txt] of opts) {
-          const o = el("option", "", txt);
-          o.value = val;
-          if (val === cur) o.selected = true;
-          sel.appendChild(o);
+    if (kind === "repeat") {
+      if (design) {
+        side.appendChild(field("Every", chips([["day", "Day"], ["week", "Week"], ["month", "Month"]], s.repeat_unit, (u) => {
+          s.repeat_unit = u;
+          s.repeat_day = u === "day" ? 0 : u === "week" ? (s.repeat_day >= 1 && s.repeat_day <= 7 ? s.repeat_day : 1) : (s.repeat_day || 1);
+          canvas.draw();
+          changed();
+        })));
+        if (s.repeat_unit === "week") {
+          side.appendChild(field("On", chips(WEEKDAYS.map((d, i) => [i + 1, d]), s.repeat_day, (d) => { s.repeat_day = d; canvas.draw(); changed(); })));
         }
-      };
-      fill();
-      rebuilders.push(fill);
-      sel.addEventListener("change", () => {
-        const [onWhat, answer] = sel.value.split("|");
-        w.on = onWhat;
-        if (answer) w.answer = answer; else delete w.answer;
-        paintProblems();
-      });
-      row.appendChild(sel);
-      card.appendChild(row);
+        if (s.repeat_unit === "month") {
+          const n = input("cv-f-day", String(s.repeat_day || 1), (val) => { s.repeat_day = Math.max(1, Math.min(31, Math.trunc(Number(val) || 1))); canvas.draw(); changed(); }, { type: "number" });
+          n.min = "1"; n.max = "31";
+          side.appendChild(field("On day", n));
+        }
+      }
+      // THE END MAY CHANGE WHILE IT RUNS (`F.STARTED_EDITABLE`): a repeat that
+      // should go on longer, or stop sooner, is the commonest edit there is.
+      const endOk = !finished() && (full || (s.state === "open"));
+      side.appendChild(field("Ends on", input("cv-f-until", s.repeat_until ?? "", (val) => { s.repeat_until = val || null; changed("move"); },
+        { type: "date", disabled: !endOk })));
+      const stopSel = el("select", "flow-select");
+      stopSel.disabled = !endOk;
+      stopSel.appendChild(Object.assign(el("option", "", "no step"), { value: "" }));
+      for (const x of steps) {
+        if (x.key === s.key) continue;
+        const o = el("option", "", nameOf(x));
+        o.value = x.key;
+        if (x.key === s.repeat_until_step) o.selected = true;
+        stopSel.appendChild(o);
+      }
+      stopSel.addEventListener("change", () => { s.repeat_until_step = stopSel.value; changed(); });
+      side.appendChild(field("Or when done", stopSel));
+      side.appendChild(el("div", "alarm-note", "Whichever comes first ends it. With neither, it repeats until you stop it. The arrows out of it start once it ends."));
+      if (mode === "run" && s.state === "open" && !finished()) {
+        side.appendChild(button("act pill", "Stop repeating now", async () => {
+          if (dirty) { on.say?.("Save your changes first."); return; }
+          const ok = await ask([`Stop "${nameOf(s)}" repeating?`, "The steps after it start now."], "Stop it");
+          if (!ok) return;
+          const out = await B.stopRepeat(s);
+          on.say?.(out.ok ? `"${nameOf(s)}" has stopped repeating.` : out.why);
+          if (out.ok) await load();
+        }));
+      }
     }
 
-    if ((s.waits ?? []).length > 1) {
-      const n = s.waits.length;
-      const needRow = el("div", "flow-row");
-      needRow.appendChild(el("span", "flow-k", "Needs"));
-      const sel = el("select", "flow-select");
-      const opts = [[0, `all ${n}`]];
-      for (let k = 1; k < n; k++) opts.push([k, k === 1 ? "any one" : `any ${k}`]);
-      for (const [val, txt] of opts) {
-        const o = el("option", "", txt);
-        o.value = String(val);
-        if (Number(s.need || 0) === val) o.selected = true;
-        sel.appendChild(o);
-      }
-      sel.addEventListener("change", () => { s.need = Number(sel.value); drawCards(); });
-      needRow.appendChild(sel);
-      if (s.need > 0 && s.need < n) {
-        const lab = el("label", "flow-check");
+    if ((s.waits ?? []).length >= 2 && design) {
+      side.appendChild(field("Starts when", chips([[0, "All arrows in"], [1, "Any one"]], s.need === 1 ? 1 : 0, (n) => {
+        s.need = n;
+        if (n === 0) s.cancel_rest = false;
+        changed();
+      })));
+      if (s.need === 1) {
+        const c = el("label", "flow-check");
         const box = el("input", "");
         box.type = "checkbox";
         box.checked = Boolean(s.cancel_rest);
-        box.addEventListener("change", () => { s.cancel_rest = box.checked; });
-        lab.append(box, el("span", "", " cancel the others when enough are done"));
-        needRow.appendChild(lab);
+        box.addEventListener("change", () => { s.cancel_rest = box.checked; changed("move"); });
+        c.append(box, el("span", "", "Cancel the others once it starts"));
+        side.appendChild(c);
       }
-      card.appendChild(needRow);
     }
 
-    // ---- the question, its answers, and going back
-    const qRow = el("div", "flow-row");
-    qRow.appendChild(el("span", "flow-k", "Question"));
-    const q = el("input", "flow-q");
-    q.type = "text";
-    q.placeholder = "optional, e.g. QC pass?";
-    q.value = s.question ?? "";
-    qRow.appendChild(q);
-    card.appendChild(qRow);
-
-    const qMore = el("div", "flow-qmore");
-    const aRow = el("div", "flow-row");
-    aRow.appendChild(el("span", "flow-k", "Answers"));
-    const a = el("input", "flow-a");
-    a.type = "text";
-    a.placeholder = "Yes, No";
-    a.value = (s.answers ?? []).join(", ");
-    aRow.appendChild(a);
-    qMore.appendChild(aRow);
-
-    const loopRow = el("div", "flow-row");
-    loopRow.appendChild(el("span", "flow-k", "Go back on"));
-    const loopSel = el("select", "flow-select");
-    const fillLoop = () => {
-      loopSel.innerHTML = "";
-      const none = el("option", "", "never");
-      none.value = "";
-      loopSel.appendChild(none);
-      for (const ans of s.answers ?? []) {
-        const o = el("option", "", ans);
-        o.value = ans;
-        if (ans === s.loop_answer) o.selected = true;
-        loopSel.appendChild(o);
+    if (!s.repeat_unit) {
+      const dueRow = el("div", "flow-row");
+      const base = el("select", "flow-select");
+      for (const [val, words] of [["none", "No due date"], ["start", "after the workflow starts"], ["open", "after this step starts"]]) {
+        const o = el("option", "", words);
+        o.value = val;
+        if (val === s.due_base) o.selected = true;
+        base.appendChild(o);
       }
-    };
-    fillLoop();
-    rebuilders.push(fillLoop);
-    const times = numberBox(s.loop_limit || 0, (n) => { s.loop_limit = n; paintProblems(); });
-    const timesWrap = el("span", "flow-times");
-    timesWrap.append(el("span", "", "at most "), times, el("span", "", " times"));
-    const loopHint = el("div", "alarm-note",
-      "Make the step it goes back to start after this one's answer, and make one step start when this reaches its limit.");
-    const showLoop = () => {
-      timesWrap.style.display = s.loop_answer ? "" : "none";
-      loopHint.style.display = s.loop_answer ? "" : "none";
-    };
-    loopSel.addEventListener("change", () => {
-      s.loop_answer = loopSel.value;
-      if (s.loop_answer && !s.loop_limit) { s.loop_limit = 2; times.value = "2"; }
-      showLoop();
-      for (const r of rebuilders) r();
-      paintProblems();
-    });
-    loopRow.append(loopSel, timesWrap);
-    qMore.append(loopRow, loopHint);
-    card.appendChild(qMore);
-
-    const showQ = () => { qMore.style.display = s.question ? "" : "none"; };
-    q.addEventListener("input", () => {
-      s.question = q.value;
-      if (s.question.trim() && !(s.answers ?? []).length) { s.answers = ["Yes", "No"]; a.value = "Yes, No"; }
-      showQ();
-      for (const r of rebuilders) r();
-      paintProblems();
-    });
-    a.addEventListener("input", () => {
-      s.answers = F.answersFrom(a.value);
-      if (s.loop_answer && !s.answers.includes(s.loop_answer)) s.loop_answer = "";
-      showLoop();
-      for (const r of rebuilders) r();
-      paintProblems();
-    });
-    showQ();
-    showLoop();
-
-    // ---- dates
-    const dueRow = el("div", "flow-row");
-    dueRow.appendChild(el("span", "flow-k", "Due"));
-    const base = el("select", "flow-select");
-    for (const [val, txt] of [["none", "by the end of the day it arrives"], ["start", "after the workflow starts"], ["open", "after this step starts"]]) {
-      const o = el("option", "", txt);
-      o.value = val;
-      if ((s.due_base || "none") === val) o.selected = true;
-      base.appendChild(o);
+      base.disabled = !full;
+      const { n, unit } = F.splitMinutes(s.due_min);
+      const num = el("input", "num flow-num");
+      num.type = "number"; num.min = "0"; num.value = String(n || 1);
+      const un = el("select", "flow-select");
+      for (const u of ["minutes", "hours", "days"]) {
+        const o = el("option", "", u); o.value = u; if (u === (n ? unit : "days")) o.selected = true; un.appendChild(o);
+      }
+      const setDue = () => {
+        s.due_base = base.value;
+        s.due_min = base.value === "none" ? 0 : Math.max(0, Math.trunc(Number(num.value) || 0)) * F.UNIT_MIN[un.value];
+        num.style.display = un.style.display = base.value === "none" ? "none" : "";
+        changed("move");
+      };
+      num.disabled = un.disabled = !full;
+      base.addEventListener("change", setDue);
+      num.addEventListener("change", setDue);
+      un.addEventListener("change", setDue);
+      num.style.display = un.style.display = s.due_base === "none" ? "none" : "";
+      dueRow.append(num, un, base);
+      side.appendChild(field("Due", dueRow));
+      if (design) {
+        const d = F.splitMinutes(s.delay_min);
+        const dn = el("input", "num flow-num");
+        dn.type = "number"; dn.min = "0"; dn.value = String(d.n);
+        const du = el("select", "flow-select");
+        for (const u of ["minutes", "hours", "days"]) { const o = el("option", "", u); o.value = u; if (u === d.unit) o.selected = true; du.appendChild(o); }
+        const setDelay = () => { s.delay_min = Math.max(0, Math.trunc(Number(dn.value) || 0)) * F.UNIT_MIN[du.value]; changed("move"); };
+        dn.addEventListener("change", setDelay);
+        du.addEventListener("change", setDelay);
+        const r = el("div", "flow-row");
+        r.append(dn, du);
+        side.appendChild(field("Wait first", r));
+      }
     }
-    const split = F.splitMinutes(s.due_min);
-    let dueN = split.n, dueU = split.unit;
-    const dueNum = numberBox(dueN, (n) => { dueN = n; s.due_min = n * F.UNIT_MIN[dueU]; });
-    const dueUnit = unitSelect(dueU, (u) => { dueU = u; s.due_min = dueN * F.UNIT_MIN[u]; });
-    const showDue = () => {
-      dueNum.style.display = s.due_base === "none" ? "none" : "";
-      dueUnit.style.display = s.due_base === "none" ? "none" : "";
-    };
-    base.addEventListener("change", () => {
-      s.due_base = base.value;
-      if (s.due_base === "none") s.due_min = 0;
-      else s.due_min = dueN * F.UNIT_MIN[dueU];
-      showDue();
-      for (const r of rebuilders) r();
-      paintProblems();
-    });
-    showDue();
-    dueRow.append(dueNum, dueUnit, base);
-    card.appendChild(dueRow);
 
-    const delayRow = el("div", "flow-row");
-    delayRow.appendChild(el("span", "flow-k", "Wait first"));
-    const dsplit = F.splitMinutes(s.delay_min);
-    let dN = dsplit.n, dU = dsplit.unit;
-    delayRow.append(
-      numberBox(dN, (n) => { dN = n; s.delay_min = n * F.UNIT_MIN[dU]; }),
-      unitSelect(dU, (u) => { dU = u; s.delay_min = dN * F.UNIT_MIN[u]; }),
-      el("span", "quiet", " before it starts"),
-    );
-    card.appendChild(delayRow);
-    return card;
+    if (mode === "run") {
+      const facts = [];
+      if (s.due_at && !s.repeat_unit) facts.push(`due ${fmtWhen(s.due_at)}`);
+      if (s.done_at) facts.push(`finished ${fmtWhen(s.done_at)}`);
+      if (s.answer) facts.push(`answered ${s.answer}`);
+      if (facts.length) side.appendChild(el("div", "alarm-note", facts.join(" · ")));
+    }
+
+    if (computer && !finished() && !(mode === "run" && (s.state === "done" || s.state === "cancelled"))) {
+      side.appendChild(button("act pill danger cv-del", mode === "run" && s.state === "open" ? "Take this step out" : "Delete step",
+        () => deleteSel({ type: "step", key: s.key })));
+    }
+  }
+
+  function arrowPanel({ to, wait, from, arrow }) {
+    const may = computer && fullEdit(to);
+    side.appendChild(el("div", "cv-side-head", "Arrow"));
+    side.appendChild(el("div", "cv-arrow-line", `${nameOf(from)}  →  ${nameOf(to)}`));
+    const options = [];
+    if (!arrow?.cycle) options.push(["done|", "When done"]);
+    for (const a of from?.question ? from.answers ?? [] : []) options.push([`done|${a}`, `When ${a}`]);
+    if (!arrow?.cycle && !from?.repeat_unit) options.push(["overdue|", "When late"]);
+    if (from?.loop_answer) options.push(["exhausted|", "Limit reached"]);
+    const current = `${wait.on}|${wait.answer ?? ""}`;
+    side.appendChild(field("Starts", chips(options, current, (val) => {
+      const [onWhat, ans] = val.split("|");
+      const next = { step: wait.step, on: onWhat };
+      if (ans) next.answer = ans;
+      if (wait.bend) next.bend = wait.bend;
+      to.waits[sel.index] = next;
+      syncLoop(from);
+      canvas.draw();
+      changed();
+    }, !may)));
+    if (arrow?.cycle && wait.answer && from?.loop_answer === wait.answer) {
+      const n = el("input", "num flow-num");
+      n.type = "number"; n.min = "1"; n.value = String(from.loop_limit || 1);
+      n.disabled = !(computer && fullEdit(from));
+      n.addEventListener("change", () => { from.loop_limit = Math.max(1, Math.trunc(Number(n.value) || 1)); canvas.draw(); changed(); });
+      const r = el("div", "flow-times");
+      r.append(el("span", "", "Go back at most"), n, el("span", "", "times"));
+      side.appendChild(r);
+      side.appendChild(el("div", "alarm-note", `After that, "${wait.answer}" follows the arrow marked "limit reached" out of "${nameOf(from)}". Draw one if it is not there.`));
+    }
+    if (wait.on === "overdue" && from?.due_base === "none") {
+      side.appendChild(el("div", "alarm-note", `"${nameOf(from)}" needs a due date for this arrow to fire.`));
+    }
+    if (computer && !finished()) {
+      const row = el("div", "cv-row");
+      if (wait.bend) row.appendChild(button("act pill", "Straighten", () => { delete wait.bend; canvas.draw(); changed(); }));
+      if (fullEdit(to)) row.appendChild(button("act pill danger", "Delete arrow", () => deleteSel(sel)));
+      side.appendChild(row);
+    }
+  }
+
+  // ------------------------------------------------------------- canvas
+
+  function mountTheCanvas() {
+    canvas?.destroy();
+    canvas = mountCanvas(host, {
+      getSteps: () => steps,
+      canLayout,
+      canConnectFrom: (s) => mode !== "run" || !["skipped", "cancelled"].includes(s.state),
+      connectOptions,
+      stepLook,
+      stepSub,
+      arrowLook,
+      onSelect: (next) => { sel = next; drawSide(); },
+      onChange: (what) => changed(what),
+      onDelete: (s) => deleteSel(s),
+      onAddAt: (x, y) => addStep("step", x, y),
+    });
   }
 
   // -------------------------------------------------------------- actions
@@ -586,6 +761,7 @@ export function mountBuilder(root, on) {
       const save = button("act pill go", "Save template", () => run(async () => {
         const out = await B.saveFlow({ id: flowId, title: titleBox.value, steps });
         if (!out.ok) { say(out.why); return; }
+        dirty = false;
         say(`Saved "${out.flow.title}".`);
         on.close();
       }));
@@ -608,6 +784,7 @@ export function mountBuilder(root, on) {
           say(taskRec ? out.why : `"${task.title}" is on your list, but the workflow did not start: ${out.why}`);
           return;
         }
+        dirty = false;
         say(out.given
           ? (out.queued
             ? `Waiting for a signal to send it to ${giveTo.to}. It starts when they accept.`
@@ -626,7 +803,7 @@ export function mountBuilder(root, on) {
       const save = button("act pill go", "Save changes", () => run(async () => {
         const out = await B.editRun(runRec, steps, titleBox.value);
         say(out.ok ? "Saved. The workflow moves on from here." : out.why);
-        if (out.ok) await load();
+        if (out.ok) { dirty = false; await load(); }
       }));
       save.dataset.save = "1";
       acts.appendChild(save);
@@ -659,9 +836,12 @@ export function mountBuilder(root, on) {
 
   // ------------------------------------------------------------- loading
 
+  const copy = (list) => (list ?? []).map((s) => ({ ...s, answers: [...(s.answers ?? [])], waits: (s.waits ?? []).map((w) => ({ ...w, ...(w.bend ? { bend: [...w.bend] } : {}) })) }));
+  let original = new Map();
+
   async function load() {
     const [flows, runs, all] = await Promise.all([B.knownFlows(), B.knownRuns(), B.knownSteps()]);
-    contactCards = await people.contacts().catch(() => []);
+    const contactCards = await people.contacts().catch(() => []);
     peopleList.innerHTML = "";
     for (const c of contactCards) {
       const o = el("option", "");
@@ -674,10 +854,10 @@ export function mountBuilder(root, on) {
       const flow = flows.find((f) => f.id === flowId);
       h1.textContent = flow ? flow.title : "New template";
       titleLabel.textContent = "Name";
-      titleBox.placeholder = "e.g. Order dispatch";
+      titleBox.placeholder = "e.g. Sensor install";
       titleBox.value = flow?.title ?? "";
-      steps = (flow?.steps ?? []).map((s) => ({ ...F.definitionOf(s) }));
-      if (!steps.length) steps = [F.blankStep("s1")];
+      steps = F.autoLayout(copy((flow?.steps ?? []).map(F.definitionOf)));
+      if (!steps.length) steps = F.autoLayout([F.blankStep("s1")]);
     } else if (mode === "start") {
       taskRec = on.taskId ? (await tasks.all()).find((t) => t.id === on.taskId) ?? null : null;
       titleLabel.textContent = taskRec ? "For the task" : "The task it is for, typed as you would any task";
@@ -685,8 +865,8 @@ export function mountBuilder(root, on) {
       titleBox.value = taskRec ? taskRec.title : "";
       titleBox.disabled = Boolean(taskRec);
       const flow = flows.find((f) => f.id === flowId);
-      steps = (flow?.steps ?? []).map((s) => ({ ...F.definitionOf(s) }));
-      if (!steps.length) steps = [F.blankStep("s1")];
+      steps = F.autoLayout(copy((flow?.steps ?? []).map(F.definitionOf)));
+      if (!steps.length) steps = F.autoLayout([F.blankStep("s1")]);
       drawPick(flows);
       drawOwner();
     } else {
@@ -699,14 +879,21 @@ export function mountBuilder(root, on) {
       titleLabel.textContent = "Title";
       titleBox.value = runRec.title;
       titleBox.disabled = finished();
-      steps = F.stepsOf(runRec, all).map((s) => ({ ...s, waits: (s.waits ?? []).map((w) => ({ ...w })) }));
+      steps = F.autoLayout(copy(F.stepsOf(runRec, all)));
+      original = new Map(copy(steps).map((s) => [s.key, s]));
       const said = F.runLabel({ id: runRec.task_id }, { runs, steps: all, me: B.myEmail(), labelFor: on.labelFor, now: nowLocal() });
       status.textContent = runRec.state === "done" ? "Done. Every step is finished."
         : runRec.state === "closed" ? "Closed early. Its open steps were cancelled."
         : said;
     }
-    drawCards();
+    if (sel?.type === "step" && !byKey(sel.key)) sel = null;
+    if (sel?.type === "arrow" && !arrowAt(sel)) sel = null;
+    drawTools();
+    mountTheCanvas();
+    if (sel) canvas.pick(sel);
+    drawSide();
     drawActs();
+    paintProblems();
   }
 
   /** Start from one of his templates, or build it here. */
@@ -714,27 +901,30 @@ export function mountBuilder(root, on) {
     pickRow.innerHTML = "";
     if (!flows.length) return;
     pickRow.appendChild(el("span", "flow-k", "Copy steps from"));
-    const chips = el("div", "taps flow-chips");
+    const row = el("div", "taps flow-chips");
     for (const f of flows) {
-      chips.appendChild(button("chip" + (f.id === flowId ? " on" : ""), f.title, () => {
+      row.appendChild(button("chip" + (f.id === flowId ? " on" : ""), f.title, () => {
         flowId = f.id;
-        steps = (f.steps ?? []).map((s) => ({ ...F.definitionOf(s) }));
+        steps = F.autoLayout(copy((f.steps ?? []).map(F.definitionOf)));
+        sel = null;
         drawPick(flows);
-        drawCards();
+        canvas.draw();
+        canvas.fit();
+        drawSide();
+        paintProblems();
       }));
     }
-    pickRow.appendChild(chips);
+    pickRow.appendChild(row);
   }
 
   /** His answer: the main task may go to someone else, and needs their Accept. */
   function drawOwner() {
     ownerRow.innerHTML = "";
     ownerRow.appendChild(el("span", "flow-k", "Owner"));
-    const chips = el("div", "taps flow-chips");
-    chips.appendChild(button("chip" + (giveMode === "me" ? " on" : ""), "Me", () => { giveMode = "me"; drawOwner(); paintProblems(); }));
-    chips.appendChild(button("chip" + (giveMode === "other" ? " on" : ""), "Someone else", () => { giveMode = "other"; drawOwner(); paintProblems(); }));
-    ownerRow.appendChild(chips);
-    // The box is built once, above, and only shown or hidden here.
+    const row = el("div", "taps flow-chips");
+    row.appendChild(button("chip" + (giveMode === "me" ? " on" : ""), "Me", () => { giveMode = "me"; drawOwner(); paintProblems(); }));
+    row.appendChild(button("chip" + (giveMode === "other" ? " on" : ""), "Someone else", () => { giveMode = "other"; drawOwner(); paintProblems(); }));
+    ownerRow.appendChild(row);
     ownerRow.appendChild(giveBox);
     giveBox.style.display = giveMode === "other" ? "" : "none";
     if (giveMode === "other") {
@@ -745,20 +935,17 @@ export function mountBuilder(root, on) {
 
   load();
   const again = () => {
-    // A pull while he is building would throw away what he typed. Only the run
-    // screen follows the server, and only its states and words.
-    if (mode !== "run" || !runRec) return;
-    B.knownRuns().then((runs) => {
-      const fresh = runs.find((r) => r.id === runRec.id);
-      if (!fresh) return;
-      const moved = fresh.state !== runRec.state;
-      runRec = fresh;
-      if (moved) load();
-    }).catch(() => {});
+    // A pull while he is drawing would throw away what he drew. Only a run he
+    // has not touched follows the server.
+    if (mode !== "run" || !runRec || dirty) return;
+    load().catch(() => {});
   };
   window.addEventListener("cascade:flows-changed", again);
   return {
-    unmount() { window.removeEventListener("cascade:flows-changed", again); },
+    unmount() {
+      window.removeEventListener("cascade:flows-changed", again);
+      canvas?.destroy();
+    },
   };
 }
 

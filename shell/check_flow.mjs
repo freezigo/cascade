@@ -40,7 +40,9 @@ const ME = "vishal@x.in";
       .map((l) => l.replace(/--.*$/, "").trim())
       .filter((l) => l && !/^(constraint|primary|unique)\b/.test(l))
       .map((l) => l.split(/\s+/)[0])
-      .filter((w) => /^[a-z_]+$/.test(w));
+      .filter((w) => /^[a-z_]+$/.test(w))
+      // Columns added to a table that may already exist (session 167).
+      .concat([...sql.matchAll(new RegExp(`alter table ${table} add column if not exists ([a-z_]+)`, "g"))].map((x) => x[1]));
   };
   for (const [table, list] of [["cascade_flow", F.FLOW_COLUMNS], ["cascade_run", F.RUN_COLUMNS], ["cascade_step", F.STEP_COLUMNS]]) {
     const cols = columnsOf(table);
@@ -183,7 +185,90 @@ const qcLoop = () => [
   say(plan.change.find((s) => s.key === "s2").waits.length === 0, "a waiting step may change entirely");
   say(plan.add.length === 1 && plan.add[0].id === "new-1" && plan.add[0].pos === 3, "a new step is added with its own id, in place");
   say(plan.remove.map((s) => s.id).join() === "c", "a waiting step taken out is removed");
-  say(plan.refused.map((s) => s.id).join() === "d", "a started step taken out is refused, not removed under its doer");
+  // HIS ANSWER, 5 DEC (supersedes "refused" from 2 Dec): a step in progress
+  // may be taken out; it is cancelled at once and its doer is told.
+  say(plan.cancel.map((s) => s.id).join() === "d" && !plan.refused.length,
+    "a step in progress taken out is cancelled, not deleted and not refused");
+  const done = F.editPlan([{ id: "e", key: "s1", title: "Done one", state: "done", waits: [] }], [], { runId: "r", now: NOW, ids });
+  say(done.refused.map((s) => s.id).join() === "e", "a finished step cannot be taken out: it is history");
+}
+
+// ------------------------------------------------------------ the canvas (167)
+
+{
+  const ids = (() => { let n = 0; return () => `new-${++n}`; })();
+  const before = [
+    { id: "a", key: "s1", pos: 1, title: "Order", state: "done", box_x: 40, box_y: 40, waits: [] },
+    { id: "b", key: "s2", pos: 2, title: "Collect", state: "open", repeat_unit: "month", repeat_day: 7, box_x: 280, box_y: 40,
+      waits: [{ step: "s1", on: "done" }] },
+  ];
+  const after = [
+    { ...before[0], box_x: 60, title: "Order renamed" },
+    { ...before[1], box_x: 300, repeat_day: 9, repeat_until: "2027-03-31", waits: [{ step: "s1", on: "done", bend: [0, -30] }] },
+  ];
+  const plan = F.editPlan(before, after, { runId: "r", now: NOW, ids });
+  const a = plan.change.find((s) => s.key === "s1"), b = plan.change.find((s) => s.key === "s2");
+  say(a && a.box_x === 60 && a.title === "Order renamed", "a finished step's box may be moved and renamed");
+  say(b && b.box_x === 300 && b.repeat_day === 7 && b.repeat_until === "2027-03-31",
+    "a repeat in progress keeps its schedule but takes a new end");
+  say(b && JSON.stringify(b.waits[0].bend) === "[0,-30]", "a started step keeps its arrows but takes their new curve");
+  const same = F.editPlan(before, before, { runId: "r", now: NOW, ids });
+  say(!same.change.length, "nothing changed sends nothing");
+
+  const laid = F.autoLayout([
+    { key: "s1", title: "A", waits: [] },
+    { key: "s2", title: "B", waits: [{ step: "s1" }] },
+    { key: "s3", title: "C", waits: [{ step: "s1" }] },
+    { key: "s4", title: "D", waits: [{ step: "s2" }, { step: "s3" }] },
+  ]);
+  const at = Object.fromEntries(laid.map((s) => [s.key, [s.box_x, s.box_y]]));
+  say(at.s1[0] < at.s2[0] && at.s2[0] === at.s3[0] && at.s3[0] < at.s4[0] && at.s2[1] !== at.s3[1],
+    "a workflow from before the canvas is laid out once, left to right, branches stacked");
+  say(F.autoLayout([{ key: "s1", box_x: 5, box_y: 9, waits: [] }])[0].box_x === 5, "a box already placed stays where it is");
+
+  const loop = qcLoop();
+  const arrows = F.arrowsOf(loop);
+  say(arrows.some((x) => x.from === "s3" && x.to === "s2" && x.cycle), "an arrow that closes a loop is known as one");
+  say(F.closesCircle([{ key: "s1", waits: [] }, { key: "s2", waits: [{ step: "s1" }] }], "s2", "s1"),
+    "an arrow back to an earlier step closes a circle");
+  say(F.arrowWords({ on: "overdue" }) === "if late" && F.arrowWords({ on: "exhausted" }) === "limit reached",
+    "an arrow says what sets it off");
+
+  const rep = { key: "s2", title: "Collect", repeat_unit: "month", repeat_day: 7, repeat_until_step: "s3", waits: [] };
+  const hire = { key: "s3", title: "Hire", waits: [] };
+  say(F.repeatWords(rep, [rep, hire]) === 'every month on the 7th, until "Hire" is done', `a repeat reads in words (${F.repeatWords(rep, [rep, hire])})`);
+  say(F.repeatWords({ repeat_unit: "week", repeat_day: 1 }) === "every Monday, until stopped", "a repeat with no end runs until stopped");
+  say(F.problemsIn([{ ...rep, question: "Ok?", answers: ["Yes", "No"] }, hire]).some((p) => p.includes("cannot ask a question")),
+    "a repeat cannot ask a question");
+  say(has(F.problemsIn([{ ...rep, repeat_day: 0 }, hire]), "pick the date"), "a monthly repeat needs its date");
+  say(has(F.problemsIn([rep, { ...hire, waits: [{ step: "s2" }] }]), "only starts after"),
+    "a repeat cannot wait for a step that waits for it");
+  say(has(F.problemsIn([rep, hire, { key: "s4", title: "Chase", waits: [{ step: "s2", on: "overdue" }] }]), "never late as a whole"),
+    "nothing waits on a repeat being late");
+  say(F.definitionOf({ ...rep, due_base: "start", due_min: 60 }).due_base === "none", "a repeat takes its dates from its schedule");
+  say(F.definitionOf({ key: "s1", repeat_until: "" }).repeat_until === null, "an empty end date is sent as nothing, never as an empty string");
+
+  say(F.firstRound({ repeat_unit: "month", repeat_day: 7 }, "2026-12-05T10:00:00+05:30").startsWith("2026-12-07"), "a monthly repeat starts on its next date");
+  say(F.firstRound({ repeat_unit: "month", repeat_day: 3 }, "2026-12-05T10:00:00+05:30").startsWith("2027-01-03"), "and rolls into next month once it has passed");
+  say(F.firstRound({ repeat_unit: "month", repeat_day: 31 }, "2027-02-05T10:00:00+05:30").startsWith("2027-02-28"), "a 31st in a short month is its last day");
+  say(F.firstRound({ repeat_unit: "week", repeat_day: 1 }, "2026-12-05T10:00:00+05:30").startsWith("2026-12-07"), "a weekly repeat starts on its next weekday (5 Dec is a Saturday)");
+  say(F.firstRound({ repeat_unit: "week", repeat_day: 6 }, "2026-12-05T10:00:00+05:30").startsWith("2026-12-05"), "today counts when it is the day");
+
+  const step = { id: "rp-1", run_id: "r", key: "s2", title: "Collect data", state: "open", round: 1, repeat_unit: "month", repeat_day: 7,
+    doer_email: ME, owner_email: "raj@x.in", waits: [] };
+  const t = F.fromStep(step, { now: NOW, config });
+  say(t.recurrence && t.recurrence.unit === "month" && t.recurrence.every === 1 && t.due_at.startsWith("2026-12-07"),
+    "a repeating step reaches its doer as a repeating task, due on its first day");
+  const round2 = { ...t, id: "another-round", task_state: "ready" };
+  const p1 = F.plan({ steps: [step], tasks: [{ ...t, task_state: "done" }, round2], me: ME, now: NOW, known: () => true, complete: true });
+  say(!p1.finish.length && !p1.cancel.length && !p1.take.length, "a later round of a repeat is left alone while the repeat runs");
+  const p2 = F.plan({ steps: [{ ...step, state: "done" }], tasks: [round2], me: ME, now: NOW, known: () => true, complete: true });
+  say(p2.cancel.length === 1 && !p2.finish.length, "when the repeat ends, the round still open is cancelled, not marked done");
+  const o = F.owed({ steps: [step], tasks: [{ ...t, task_state: "done" }], answers: {} });
+  say(!o.report.length && !o.reopen.length, "finishing a round of a repeat owes the server nothing");
+  const p3 = F.plan({ steps: [{ ...step, title: "Collect + clean data" }], tasks: [{ ...t, task_state: "ready" }], me: ME, now: NOW, known: () => true, complete: true });
+  say(p3.retitle.length === 1 && p3.retitle[0].title === "Collect + clean data", "a step renamed by its owner renames the doer's task");
+  say(F.stepStateWord(step, NOW) === "repeating", "a repeat in progress reads as repeating");
 }
 
 // --------------------------------------------------------- steps as tasks

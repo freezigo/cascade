@@ -4742,3 +4742,27 @@ His report: the forgot-password email opened the sign-in page only.
 
 Links sent before build 82 are PKCE links and stay broken: ask for a new one.
 
+---
+
+## Session 167 — 5 December 2026
+
+**The workflow builder becomes one canvas.** Shell 83. Needs `migrate_workflow.sql` run again on Supabase (it is the upgrade; every statement repeats safely).
+
+| Piece | Where |
+|---|---|
+| Canvas: boxes, arrows, curves, pan, zoom, drop menu, Delete key | `shell/mvp.canvas.js` (new) |
+| Builder around it: palette, step and arrow panels, mid-flow rules | `shell/mvp.flow.js` (`mountBuilder` rewritten) |
+| Positions, curves, repeat fields, `autoLayout`, `arrowsOf`, `firstRound`, repeat rules in `plan`/`owed`, `editPlan` cancels a step in progress | `shell/flow.js` |
+| Repeat end in `cascade_flow_settle` and the tick; `cascade_step_stop`, `cascade_step_cancel`; a repeat round reported done moves nothing | `migrate_workflow.sql` |
+| Doer told when a step is moved off, cancelled or stops repeating; renamed step renames his task | `shell/flow.bridge.js` |
+| Repeat and cancel scenarios against Postgres | `tools/workflow_sql/canvas.sql` |
+| A look at the canvas with no sign-in | `tools/canvas_preview/` |
+
+**His answers this session:** canvas only; loops are go-back and repeat; a repeat's "event" is a step in this workflow; boxes by hand, arrows curve by hand, computer only; phone edits details only; a moved or removed step in progress goes at once with a note; a repeat's arrows fire when it ends.
+
+### Open
+
+- Due dates of a step already in progress still do not move.
+- Open steps use the app's own accent (orange) where the wireframe showed blue.
+- The palette adds by click; dragging a type onto the canvas was not built.
+

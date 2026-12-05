@@ -44,6 +44,7 @@ export const STEP_COLUMNS = [
   "id", "run_id", "key", "pos", "title", "doer_email",
   "need", "waits", "question", "answers", "loop_answer", "loop_limit",
   "cancel_rest", "due_base", "due_min", "delay_min",
+  "box_x", "box_y", "repeat_unit", "repeat_day", "repeat_until", "repeat_until_step",
   "state", "round", "answer", "loop_count", "exhausted",
   "fin_seq", "overdue_seq", "overdue_round",
   "opened_at", "opened_at_offset", "starts_at", "starts_at_offset",
@@ -62,7 +63,15 @@ export const STEP_DEFINITION = [
   "key", "title", "doer_email",
   "need", "waits", "question", "answers", "loop_answer", "loop_limit",
   "cancel_rest", "due_base", "due_min", "delay_min",
+  "box_x", "box_y", "repeat_unit", "repeat_day", "repeat_until", "repeat_until_step",
 ];
+
+/**
+ * WHAT THE OWNER MAY STILL CHANGE ON A STEP THAT HAS STARTED (session 167, his
+ * answers). Its name, its doer, where its box sits, and when a repeat ends. The
+ * rest is what the engine has already acted on.
+ */
+export const STARTED_EDITABLE = ["title", "doer_email", "box_x", "box_y", "repeat_until", "repeat_until_step"];
 
 /** The run columns a phone writes when it makes a run. */
 export const RUN_WRITTEN = [
@@ -106,6 +115,7 @@ export const RUN_STATES = ["waiting", "running", "done", "closed"];
 export const STEP_STATES = ["waiting", "open", "done", "skipped", "cancelled"];
 export const WAIT_ON = ["done", "overdue", "exhausted"];
 export const DUE_BASES = ["none", "start", "open"];
+export const REPEAT_UNITS = ["", "day", "week", "month"];
 
 /** An address as every policy compares it. */
 export const normalise = (text) => String(text ?? "").trim().toLowerCase();
@@ -128,6 +138,12 @@ export function blankStep(key) {
     due_base: "none",
     due_min: 0,
     delay_min: 0,
+    box_x: 0,
+    box_y: 0,
+    repeat_unit: "",
+    repeat_day: 0,
+    repeat_until: null,
+    repeat_until_step: "",
   };
 }
 
@@ -163,8 +179,23 @@ export function definitionOf(step) {
     const on = WAIT_ON.includes(w?.on) ? w.on : "done";
     const wait = { step: String(w?.step ?? ""), on };
     if (on === "done" && w?.answer) wait.answer = String(w.answer).trim();
+    // THE ARROW'S CURVE, his answer: drawn by hand on the computer. Layout
+    // only; the engine never reads it.
+    const b = Array.isArray(w?.bend) ? w.bend.map((n) => Math.round(Number(n) || 0)) : null;
+    if (b && b.length === 2 && (b[0] || b[1])) wait.bend = b;
     return wait;
   }).filter((w) => w.step);
+  out.box_x = Math.round(Number(out.box_x) || 0);
+  out.box_y = Math.round(Number(out.box_y) || 0);
+  out.repeat_unit = REPEAT_UNITS.includes(out.repeat_unit) ? out.repeat_unit : "";
+  out.repeat_day = out.repeat_unit && out.repeat_unit !== "day"
+    ? Math.max(0, Math.min(31, Math.trunc(Number(out.repeat_day) || 0))) : 0;
+  out.repeat_until = out.repeat_unit && /^\d{4}-\d{2}-\d{2}$/.test(String(out.repeat_until ?? ""))
+    ? String(out.repeat_until) : null;
+  out.repeat_until_step = out.repeat_unit ? String(out.repeat_until_step ?? "") : "";
+  // A REPEAT TAKES ITS DATES FROM ITS SCHEDULE, so a due rule on it would be a
+  // second date disagreeing with the first.
+  if (out.repeat_unit) { out.due_base = "none"; out.due_min = 0; }
   return out;
 }
 
@@ -311,6 +342,30 @@ export function problemsIn(stepsIn) {
     if (s.need > s.waits.length) {
       out.push(`${who} needs ${s.need} of ${s.waits.length} steps, which can never happen.`);
     }
+    if (s.repeat_unit) {
+      if (s.question) out.push(`${who} repeats, so it cannot ask a question.`);
+      if (s.repeat_unit === "week" && !(s.repeat_day >= 1 && s.repeat_day <= 7)) {
+        out.push(`${who} repeats every week, so pick the day.`);
+      }
+      if (s.repeat_unit === "month" && !(s.repeat_day >= 1 && s.repeat_day <= 31)) {
+        out.push(`${who} repeats every month, so pick the date.`);
+      }
+      const until = s.repeat_until_step;
+      if (until) {
+        const u = byKey.get(until);
+        if (until === s.key) out.push(`${who} cannot stop when it is itself done.`);
+        else if (!u) out.push(`${who} stops when a step is done that is not in this workflow.`);
+        else if (reaches(dependents(steps), s.key, until)) {
+          out.push(`${who} stops when ${name(u.s, u.i)} is done, but ${name(u.s, u.i)} only starts after ${who} ends.`);
+        }
+      }
+    }
+    for (const w of s.waits) {
+      const x = byKey.get(w.step)?.s;
+      if (x?.repeat_unit && w.on === "overdue") {
+        out.push(`${who} starts when ${name(x, byKey.get(w.step).i)} is late, but a repeating step is never late as a whole.`);
+      }
+    }
   });
 
   // A CIRCLE IS ALLOWED ONLY WHERE A QUESTION CAN BREAK IT, and only on the
@@ -406,18 +461,45 @@ export function editPlan(before, after, { runId, now, ids }) {
     const old = was.get(s.key);
     if (!old) { add.push({ ...s, id: ids(), run_id: runId, pos: i + 1, updated_at: now }); return; }
     const moved = old.state !== "waiting";
-    const next = moved
-      ? { ...pick(old, STEP_DEFINITION), title: s.title, doer_email: s.doer_email }
-      : s;
-    next.waits = moved ? old.waits : s.waits;
+    const next = moved ? { ...definitionOf(old), ...pick(s, STARTED_EDITABLE) } : s;
+    // A started step keeps the arrows into it, which the engine has already
+    // acted on, but takes the curves drawn on them now.
+    next.waits = moved ? bendsFrom(old.waits, s.waits) : s.waits;
+    if (sameDefinition(old, next) && (old.pos ?? 0) === i + 1) return;
     change.push({ ...next, id: old.id, run_id: runId, pos: i + 1, updated_at: now });
   });
   const kept = new Set(marked.map((s) => s.key));
   for (const old of before ?? []) {
     if (!kept.has(old.key)) remove.push(old);
   }
-  const refused = remove.filter((s) => !["waiting", "skipped"].includes(s.state));
-  return { add, change, remove: remove.filter((s) => !refused.includes(s)), refused };
+  // HIS ANSWER: A STEP IN PROGRESS MAY BE TAKEN OUT, and goes at once; its
+  // doer is told. It is cancelled rather than deleted, because it happened.
+  // A finished step is history and stays.
+  const cancel = remove.filter((s) => s.state === "open");
+  const refused = remove.filter((s) => !["waiting", "skipped", "open"].includes(s.state));
+  return {
+    add, change, cancel, refused,
+    remove: remove.filter((s) => s.state === "waiting" || s.state === "skipped"),
+  };
+}
+
+/** The arrows a started step had, each with the curve the new drawing gives it. */
+function bendsFrom(oldWaits, newWaits) {
+  const sig = (w) => `${w.step}|${w.on}|${w.answer ?? ""}`;
+  const curve = new Map((newWaits ?? []).map((w) => [sig(w), w.bend]));
+  return (oldWaits ?? []).map((w) => {
+    const out = { ...w };
+    delete out.bend;
+    const b = curve.get(sig(w));
+    if (b) out.bend = b;
+    return out;
+  });
+}
+
+function sameDefinition(a, b) {
+  const x = definitionOf(a), y = definitionOf(b);
+  return STEP_DEFINITION.every((f) => JSON.stringify(x[f]) === JSON.stringify(y[f]))
+    && JSON.stringify(a.waits ?? []) === JSON.stringify(b.waits ?? []);
 }
 
 function pick(record, fields) {
@@ -509,8 +591,12 @@ export function fromStep(step, { now, config }) {
     bound_task_id: null, row_action: null,
     now, new_id: id, config, existing_tasks: [],
   }).task;
-  const dated = Boolean(step.due_at);
-  const due = dated ? shift(step.due_at, offsetOf(now)) : endOfDay(now);
+  const dated = Boolean(step.due_at) && !step.repeat_unit;
+  // A REPEATING STEP IS A REPEATING TASK, his answer ("a loop is a recurring
+  // reminder"): first due on the next day its schedule names, then brought
+  // back by the task's own recurrence every time a round is done.
+  const due = dated ? shift(step.due_at, offsetOf(now))
+    : step.repeat_unit ? endOfDay(firstRound(step, now)) : endOfDay(now);
   return {
     id,
     raw_text: title,
@@ -542,7 +628,7 @@ export function fromStep(step, { now, config }) {
     archived: false,
     pinned: false,
     notes: "",
-    recurrence: null,
+    recurrence: step.repeat_unit ? { every: 1, unit: step.repeat_unit } : null,
     alarm_type: "none",
     alarm_lead_min: null,
     alarm_snoozed_until: "",
@@ -567,6 +653,32 @@ export function fromStep(step, { now, config }) {
   };
 }
 
+/**
+ * THE FIRST DAY A REPEAT COMES ROUND, as a local instant at midday, from
+ * `now`: today for every day; the next named weekday (today included) for a
+ * week; the next named date (today included) for a month, moved back to the
+ * month's last day when the month is shorter.
+ */
+export function firstRound(step, now) {
+  const off = offsetOf(now);
+  const [y, m, d] = String(now).slice(0, 10).split("-").map(Number);
+  const day = (yy, mm, dd) => `${String(yy).padStart(4, "0")}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}T12:00:00${off}`;
+  if (step.repeat_unit === "week") {
+    const wd = ((new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7) + 1; // 1 Monday .. 7 Sunday
+    const ahead = ((Number(step.repeat_day) || 1) - wd + 7) % 7;
+    const t = new Date(Date.UTC(y, m - 1, d + ahead));
+    return day(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
+  }
+  if (step.repeat_unit === "month") {
+    const want = Number(step.repeat_day) || 1;
+    const last = (yy, mm) => new Date(Date.UTC(yy, mm, 0)).getUTCDate();
+    let yy = y, mm = m;
+    if (Math.min(want, last(yy, mm)) < d) { mm += 1; if (mm > 12) { mm = 1; yy += 1; } }
+    return day(yy, mm, Math.min(want, last(yy, mm)));
+  }
+  return day(y, m, d);
+}
+
 /** The open task on this account for one step, whichever round it is from. */
 export function taskForStep(step, tasks) {
   return (tasks ?? []).find((t) => t?.id === stepTaskId(step.id, step.round)) ?? null;
@@ -587,7 +699,7 @@ export function taskForStep(step, tasks) {
  * because a step missing from a failed pull is not a step that went away.
  */
 export function plan({ steps, tasks, me, now, known, complete }) {
-  const out = { take: [], hold: [], remove: [], cancel: [], finish: [] };
+  const out = { take: [], hold: [], remove: [], cancel: [], finish: [], retitle: [] };
   const byId = new Map((steps ?? []).map((s) => [s.id, s]));
   const here = new Set((tasks ?? []).map((t) => t?.id));
 
@@ -605,7 +717,16 @@ export function plan({ steps, tasks, me, now, known, complete }) {
     const thisRound = t.id === stepTaskId(s.id, s.round);
     if (s.state === "cancelled" || s.state === "skipped") { out.cancel.push(t); continue; }
     if (doerOf(s) !== normalise(me)) { out.remove.push(t); continue; }
-    if (s.state === "done" || (!thisRound && s.state === "open")) { out.finish.push(t); continue; }
+    if (s.repeat_unit) {
+      // EVERY ROUND OF A REPEAT IS A NEW TASK with the same step on it, so a
+      // round that is not the first is not a stale one. When the repeat ends,
+      // the round still open is no longer wanted: cancelled, not done, because
+      // nobody did it.
+      if (s.state === "done") { out.cancel.push(t); continue; }
+    } else if (s.state === "done" || (!thisRound && s.state === "open")) { out.finish.push(t); continue; }
+    // HIS ANSWER: THE OWNER MAY RENAME A STEP IN PROGRESS, and the doer's
+    // task follows the name.
+    if (s.state === "open" && s.title && t.title !== s.title) out.retitle.push({ task: t, title: s.title });
   }
   return out;
 }
@@ -628,6 +749,10 @@ export function owed({ steps, tasks, answers }) {
     if (t.task_state !== "done" && t.task_state !== "cancelled") continue;
     const s = byId.get(t.step_id);
     if (!s || s.state !== "open" || t.id !== stepTaskId(s.id, s.round)) continue;
+    // A round of a repeat owes the server nothing: finishing or cancelling one
+    // round does not end the repeat, which only its owner, its date or its
+    // named step can do.
+    if (s.repeat_unit) continue;
     if (t.task_state === "cancelled") { out.reopen.push(t); continue; }
     const answer = answers?.[t.id] ?? "";
     if (s.question && !(s.answers ?? []).includes(answer)) { out.ask.push(t); continue; }
@@ -695,6 +820,7 @@ export function openCount(run, steps) {
 export function stepStateWord(step, now) {
   if (!step) return "";
   if (step.state === "open") {
+    if (step.repeat_unit) return "repeating";
     if (step.starts_at && Date.parse(step.starts_at) > Date.parse(now)) return "starts later";
     if (step.due_at && Date.parse(step.due_at) < Date.parse(now)) return "overdue";
     return "in progress";
@@ -721,4 +847,98 @@ export function waitWords(wait, steps) {
   if (wait.on === "exhausted") return `${t} reaches its limit`;
   if (wait.answer) return `${t} is answered ${wait.answer}`;
   return `${t} is done`;
+}
+
+// ------------------------------------------------------------------- canvas
+//
+// HIS ANSWERS, 5 Dec 2026: the builder is a canvas only; boxes are placed by
+// hand; arrows curve where he drags them; only the computer edits the drawing.
+// What follows is the part of that a check can hold: where a box goes when a
+// workflow made before the canvas has no position, and what an arrow means.
+
+export const BOX_W = 168;
+export const BOX_H = 64;
+const GAP_X = 72, GAP_Y = 36, EDGE = 40;
+
+/**
+ * POSITIONS FOR STEPS THAT HAVE NONE, laid out once, left to right by how
+ * many steps come before each. Waits that close a loop are not counted, or a
+ * loop would push its own start to the far right. Steps that already have a
+ * position keep it.
+ */
+export function autoLayout(stepsIn) {
+  const steps = markCycles(stepsIn ?? []);
+  const placed = (s) => (Number(s.box_x) || 0) !== 0 || (Number(s.box_y) || 0) !== 0;
+  if (steps.every(placed)) return stepsIn.map((s) => ({ ...s }));
+  const col = new Map();
+  const depth = (k, seen = new Set()) => {
+    if (col.has(k)) return col.get(k);
+    if (seen.has(k)) return 0;
+    seen.add(k);
+    const s = steps.find((x) => x.key === k);
+    let d = 0;
+    for (const w of s?.waits ?? []) {
+      if (w.cycle) continue;
+      if (steps.some((x) => x.key === w.step)) d = Math.max(d, depth(w.step, seen) + 1);
+    }
+    col.set(k, d);
+    return d;
+  };
+  for (const s of steps) depth(s.key);
+  const rows = new Map();
+  return (stepsIn ?? []).map((s) => {
+    if (placed(s)) return { ...s };
+    const c = col.get(s.key) ?? 0;
+    const r = rows.get(c) ?? 0;
+    rows.set(c, r + 1);
+    return { ...s, box_x: EDGE + c * (BOX_W + GAP_X), box_y: EDGE + r * (BOX_H + GAP_Y) };
+  });
+}
+
+/** Every arrow on the canvas: one per wait, drawn from the step waited on. */
+export function arrowsOf(steps) {
+  const marked = markCycles(steps ?? []);
+  const out = [];
+  for (const y of marked) {
+    y.waits.forEach((w, i) => out.push({
+      from: w.step, to: y.key, index: i, on: w.on, answer: w.answer ?? "",
+      bend: w.bend ?? null, cycle: Boolean(w.cycle),
+    }));
+  }
+  return out;
+}
+
+/** What an arrow says, in the fewest words that are still true. */
+export function arrowWords(arrow, steps) {
+  if (arrow.on === "overdue") return "if late";
+  if (arrow.on === "exhausted") return "limit reached";
+  if (arrow.answer) {
+    const x = (steps ?? []).find((s) => s.key === arrow.from);
+    const back = arrow.cycle && x?.loop_answer === arrow.answer;
+    return back ? `${arrow.answer} · back ≤${x.loop_limit}` : arrow.answer;
+  }
+  return "";
+}
+
+/** Would an arrow from `from` to `to` close a circle? Then it can only be a go-back. */
+export function closesCircle(steps, from, to) {
+  return from === to || reaches(dependents((steps ?? []).map(definitionOf)), to, from);
+}
+
+/**
+ * HOW A REPEAT READS: "every month on the 7th, until 31 Mar or "Hire" is
+ * done". With no end named, it runs until its owner stops it.
+ */
+export function repeatWords(step, steps) {
+  if (!step?.repeat_unit) return "";
+  const WD = ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  const nth = (n) => `${n}${n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th"}`;
+  const every = step.repeat_unit === "day" ? "every day"
+    : step.repeat_unit === "week" ? `every ${WD[step.repeat_day] || "week"}`
+    : `every month on the ${nth(step.repeat_day || 1)}`;
+  const ends = [];
+  if (step.repeat_until) ends.push(step.repeat_until);
+  const u = (steps ?? []).find((x) => x.key === step.repeat_until_step);
+  if (u) ends.push(`"${u.title || "a step"}" is done`);
+  return ends.length ? `${every}, until ${ends.join(" or ")}` : `${every}, until stopped`;
 }

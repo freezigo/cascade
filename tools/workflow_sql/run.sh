@@ -21,7 +21,7 @@ for f in schema migrate_offers migrate_blocks migrate_workflow migrate_workflow;
 done
 echo "loaded, and migrate_workflow.sql ran twice without complaint"
 bad=0
-for t in loop_and_overdue or_handover_close grants; do
+for t in loop_and_overdue or_handover_close grants canvas; do
   echo "##### $t"
   out="$($P -d $db -f "$here/$t.sql" 2>&1 | grep -v '^$' | grep -v '^on$' | grep -v wal_level | grep -v HINT)"
   echo "$out"
