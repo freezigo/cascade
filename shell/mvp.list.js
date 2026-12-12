@@ -27,6 +27,7 @@ const { readClashes, readClashDialog, readDeadlineClashes, readDeadlineDialog } 
   await import(`./clash.js${v}`);
 const { ask, choose } = await import(`./mvp.dialog.js${v}`);
 const { el } = await import(`./mvp.paint.js${v}`);
+const { erpLink } = await import(`./erp.js${v}`);
 const { rowOf, blockOf } = await import(`./mvp.row.js${v}`);
 const { SHELL_VERSION } = await import(`./version.js${v}`);
 
@@ -303,6 +304,11 @@ export function mountList(root, { openEdit, openAccount, openAlarms, onTasks, op
   // characters. Both still always visible, which is the point of each.
   const headFoot = el("div", "head-foot");
   headFoot.append(syncSlot, el("div", "build", `build ${SHELL_VERSION}`));
+  // THE WAY BACK TO THE ERP (session 169): only in a tab the ERP opened. On the
+  // tools row, beside Workflows, because the sync line beside it wrapped the
+  // build number onto a second line on a 360px phone.
+  const erp = erpLink("act pill erp-back");
+  if (erp) tools.prepend(erp);
   headRight.append(tools, headFoot);
   headBlock.appendChild(headRight);
 

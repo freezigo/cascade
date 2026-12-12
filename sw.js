@@ -28,7 +28,7 @@ const STORE = "cascade-shell";
  * THE SHELL VERSION, AND IT IS HELD TO `shell/version.js` BY `gate2.py`.
  * Bump it with every other number when the shell changes.
  */
-const SHELL = 84;
+const SHELL = 85;
 
 /**
  * PRE-CACHED, AND THAT IS A REVERSAL (session 142, his report: "in airplane
@@ -96,6 +96,7 @@ const PRECACHE = [
   "shell/mvp.flow.js",
   "shell/mvp.canvas.js",
   "shell/moved.js",
+  "shell/erp.js",
   "shell/block.js",
   "shell/contact.js",
   "shell/people.bridge.js",

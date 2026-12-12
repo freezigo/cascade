@@ -17,6 +17,8 @@
 // list mid-word is what that produced.
 
 const v = new URL(import.meta.url).search;
+// First, before `gate.js` can strip `?from=erp` from the address (session 169).
+await import(`./erp.js${v}`);
 const { configured } = await import(`./env.js${v}`);
 const { account, recoveryInUrl } = await import(`./auth.js${v}`);
 const { mountGate } = await import(`./gate.js${v}`);

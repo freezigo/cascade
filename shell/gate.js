@@ -20,6 +20,7 @@
 // fetched. `index.html` says the same thing about `boot.js`.
 const v = new URL(import.meta.url).search;
 const { account, recoveryInUrl, linkError } = await import(`./auth.js${v}`);
+const { erpLink } = await import(`./erp.js${v}`);
 
 const STATES = {
   signin:   { title: "Sign in",      action: "Sign in",       fields: ["email", "password"] },
@@ -57,6 +58,8 @@ const CSS = `
 #gate .say { margin-top: 14px; font-size: 13px; line-height: 1.5; min-height: 18px;
              white-space: pre-wrap; color: rgba(32,30,29,.6); }
 #gate .say.bad { color: #c0492b; }
+#gate .erp { display: block; margin-top: 22px; text-align: center; font-size: 13.5px;
+             font-weight: 700; color: #8c491a; text-decoration: none; }
 `;
 
 /**
@@ -229,6 +232,10 @@ export function mountGate(el, onIn) {
     line.className = "say" + (say.bad ? " bad" : "");
     line.textContent = say.text;
     el.appendChild(line);
+
+    // Session 169: a person the ERP sent here can go back without signing in.
+    const erp = erpLink("erp", "← Back to the ERP");
+    if (erp) el.appendChild(erp);
 
     // Return submits, because a form with two fields and one button should not
     // need the mouse.

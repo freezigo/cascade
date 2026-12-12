@@ -406,3 +406,13 @@
 .act.pill.go:hover, .alarm-acts .act.pill.go:hover { background: var(--signal-deep); color: #fff8f2; }
 .act.pill.go:disabled, .alarm-acts .act.pill.go:disabled { background: var(--sunk); color: var(--quiet); border-color: var(--edge); box-shadow: none; opacity: 1; }
 .cv-palette .act.pill { padding: calc(var(--step) * 2.5) calc(var(--step) * 4.5); font-size: 14px; }
+
+/* THE WAY BACK TO THE ERP (session 169). A button, so it is drawn as one, at
+   the Workflows button's size beside it, in the plain pill so the two do not
+   read as the same kind of thing. */
+.act.pill.erp-back {
+  padding: 5px 10px;
+  font-size: 12px;
+  text-decoration: none;
+  white-space: nowrap;
+}

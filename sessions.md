@@ -4776,3 +4776,17 @@ Links sent before build 82 are PKCE links and stay broken: ask for a new one.
 
 Also his call this session: the old address `freezigo-raj.github.io/cascade` gets no more builds; it stays on 82 with its "has moved" strip.
 
+
+---
+
+## Session 169 — 12 December 2026
+
+**A way back to the ERP.** Shell 85. His call: the ERP menu gets a Cascade item under Home, after My jobs, opening `cascade.freezigo.in/?from=erp` the way it opens the IoT dashboard, and Cascade gets the IoT dashboard's `← ERP`.
+
+`shell/erp.js` (new, pre-cached in `sw.js`) writes `?from=erp` to this tab's sessionStorage the moment it loads, which is why `mvp.js` imports it before anything else: `gate.js` strips the query after a sign-in, and a reload or a screen change must not lose the button. It draws in two places only. On the list, `← ERP` sits on the tools row beside Workflows; on the sync line it wrapped `BUILD 85` onto a second line at 360px, measured. On the gate, `← Back to the ERP` sits under the links, so a person the ERP sent here can leave without signing in. A tab not opened from the ERP, and the Android app, draw nothing.
+
+It is a link to the ERP's Today (`freezigo.github.io/#/dashboard`), not `history.back()`, because this app pushes its own entries for screens 2 to 4 and Back can land on another Cascade screen. The ERP's `Away` already turned its own entry into Today before it left, so the link reaches the same place.
+
+The ERP side (menu item, route, rights) is written up for the IT Manager project to apply, his call; nothing was pushed to `freezigo/ERP` from here.
+
+Still separate, his call to fix later: Cascade signs in against its own Supabase project, so a person from the ERP signs in to Cascade once per device. He plans to move the six or so Cascade users onto the ERP's login later.
