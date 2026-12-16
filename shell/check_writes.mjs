@@ -23,7 +23,7 @@
 
 import { partAConfig as config } from "./config.js";
 import { applyOutcome } from "./alarm.apply.js";
-import { successorId, step, advanceTo, sentenceFor, replacedOccurrences } from "./repeat.js";
+import { successorId, step, advanceTo, sentenceFor, replacedOccurrences, overtaken, currentRound } from "./repeat.js";
 import { catchUpRepeats, clearReplacedRepeats } from "./catchup.js";
 import { readFileSync } from "node:fs";
 import { resolve, fromEvent } from "./resolve.js";
@@ -220,7 +220,11 @@ const adds = (s) => s.calls.filter((c) => c[0] === "add");
   say(updates(store).every((c) => typeof c[1] === "string"), "every write passes its id first");
   const spawned = adds(store)[0][1];
   say(adds(store).length === 1 && spawned.spawned_from === "old", "and one new occurrence is added");
-  say(Date.parse(spawned.due_at.slice(0, 19)) > Date.now(), "dated in the future");
+  // SESSION 171: the round that is active NOW, not the next future one. Twenty
+  // days late on a weekly: the rounds at +7 and +14 have arrived and +21 has
+  // not, so the one spawned is +14, six days ago and still this week's task.
+  say(spawned.due_at === iso(new Date(past.getTime() + 14 * 86400000)),
+      "dated on the round that is active now (+14 days), not the next future one");
   say(store.rows().find((r) => r.id === "fresh").task_state === "ready",
       "a repeat still inside its interval is untouched");
   say(store.rows().find((r) => r.id === "once").task_state === "ready",
@@ -509,10 +513,10 @@ console.log("\nEVERY FIELD HAS A COLUMN — the record and the table, both ways.
   // lives, in `check_alarm.mjs`. This file does not import `alarm.js`.
 }
 
-// ------------------------------------------- replaced occurrences (session 170)
+// ------------------------------------ replaced occurrences (sessions 170, 171)
 {
-  // HIS FOUR ANSWERS: erase, on the successor's own day, done and missed both,
-  // the ones already there too.
+  // HIS ANSWERS: erase, when the successor becomes ACTIVE (171: its time, not
+  // its day), done and missed both, the ones already there too.
   const daily = { every: 1, unit: "day" };
   const mon = task({ id: "mon", recurrence: daily, task_state: "done", closed_at: "2026-12-14T21:00:00+05:30",
     due_at: "2026-12-14T09:00:00+05:30" });
@@ -520,15 +524,48 @@ console.log("\nEVERY FIELD HAS A COLUMN — the record and the table, both ways.
     due_at: "2026-12-15T09:00:00+05:30", spawned_from: "mon" });
   const wed = task({ id: "wed", recurrence: daily, due_at: "2026-12-16T09:00:00+05:30", spawned_from: "tue" });
   const rows = [mon, tue, wed];
+  const openTue = { ...tue, task_state: "ready", closed_at: null };
 
-  const late = replacedOccurrences(rows, "2026-12-14T23:30:00+05:30");
-  say(late.length === 0, "done on Monday night, Tuesday made: Monday stays until Tuesday begins (Undone still works)");
-  const tues = replacedOccurrences([mon, { ...tue, task_state: "ready", closed_at: null }], "2026-12-15T00:05:00+05:30");
-  say(tues.length === 1 && tues[0] === "mon", "Tuesday begins: Monday goes, the open Tuesday stays");
-  const both = replacedOccurrences(rows, "2026-12-16T06:00:00+05:30");
+  say(replacedOccurrences(rows, "2026-12-14T23:30:00+05:30").length === 0,
+      "done on Monday night, Tuesday 9am made: Monday stays overnight (Undone still works)");
+  say(replacedOccurrences([mon, openTue], "2026-12-15T08:59:00+05:30").length === 0,
+      "Tuesday 8:59am: Tuesday's day has begun but Tuesday is not active yet, so Monday stays");
+  const tues = replacedOccurrences([mon, openTue], "2026-12-15T09:00:00+05:30");
+  say(tues.length === 1 && tues[0] === "mon", "Tuesday 9am: Monday goes, the open Tuesday stays");
+  const both = replacedOccurrences(rows, "2026-12-16T09:00:00+05:30");
   say(both.length === 2 && both.includes("mon") && both.includes("tue"),
-      "Wednesday begins: the done Monday and the missed Tuesday go in one sweep");
+      "Wednesday 9am: the done Monday and the missed Tuesday go in one sweep");
   say(!both.includes("wed"), "and the open occurrence is never touched");
+
+  // HIS EXAMPLE: every hour, the missed round goes when the next one begins.
+  const hourly = { every: 1, unit: "hour" };
+  const two = task({ id: "2pm", recurrence: hourly, task_state: "cancelled", due_at: "2026-12-16T14:00:00+05:30" });
+  const three = task({ id: "3pm", recurrence: hourly, due_at: "2026-12-16T15:00:00+05:30", spawned_from: "2pm" });
+  say(replacedOccurrences([two, three], "2026-12-16T14:59:00+05:30").length === 0, "hourly: the missed 2pm stays until 2:59pm");
+  say(replacedOccurrences([two, three], "2026-12-16T15:00:00+05:30")[0] === "2pm", "and goes at 3pm, when the 3pm round begins");
+
+  // AND THE CATCH-UP MOVES A MISSED ROUND ON AT THE NEXT ROUND, NOT AFTER IT.
+  const openTwo = task({ id: "2pm", recurrence: hourly, due_at: "2026-12-16T14:00:00+05:30" });
+  say(overtaken(openTwo, "2026-12-16T14:59:00+05:30") === false, "an open 2pm round is not missed at 2:59pm");
+  say(overtaken(openTwo, "2026-12-16T15:00:30+05:30") === true, "and is missed at 3pm");
+  say(currentRound(openTwo, "2026-12-16T15:00:30+05:30") === "2026-12-16T15:00:00+05:30",
+      "and the round the catch-up makes is 3pm, the active one, not 4pm");
+  say(currentRound(openTwo, "2026-12-16T17:20:00+05:30") === "2026-12-16T17:00:00+05:30",
+      "caught three hours late, it makes the 5pm round");
+  const dayOnly = task({ id: "d", recurrence: daily, has_time: false, date_anchor: "window",
+    due_at: "2026-12-14T23:59:59+05:30" });
+  say(overtaken(dayOnly, "2026-12-14T23:59:00+05:30") === false, "a daily task with no time is still Monday's on Monday night");
+  say(currentRound(dayOnly, "2026-12-15T00:00:10+05:30") === "2026-12-15T23:59:59+05:30",
+      "and as Tuesday begins it is missed and Tuesday's round is made");
+
+  // NO TIME: active from the start of its day, not from its 23:59:59 due.
+  const weekly = { every: 1, unit: "week" };
+  const lastMon = task({ id: "lastmon", recurrence: weekly, task_state: "done", has_time: false, date_anchor: "window",
+    due_at: "2026-12-07T23:59:59+05:30" });
+  const thisMon = task({ id: "thismon", recurrence: weekly, has_time: false, date_anchor: "window",
+    due_at: "2026-12-14T23:59:59+05:30", spawned_from: "lastmon" });
+  say(replacedOccurrences([lastMon, thisMon], "2026-12-13T23:59:00+05:30").length === 0, "a dated repeat with no time: last Monday stays on Sunday night");
+  say(replacedOccurrences([lastMon, thisMon], "2026-12-14T00:00:00+05:30")[0] === "lastmon", "and goes as this Monday begins");
 
   const oneOff = task({ id: "once", task_state: "done", closed_at: "2026-12-01T10:00:00+05:30" });
   say(replacedOccurrences([oneOff], "2026-12-16T06:00:00+05:30").length === 0, "a one-off that is done is never erased");

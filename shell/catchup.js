@@ -17,7 +17,7 @@
 // countable rather than being quietly deleted.
 //
 // SESSION 170 SHORTENED THAT, his call: the missed row is visible only until
-// its successor's own day begins, then `clearReplacedRepeats()` below erases it,
+// its successor becomes active (session 171: its time, not its day), then `clearReplacedRepeats()` below erases it,
 // as it erases a done occurrence. A repeat's Done tab now holds today's closes.
 //
 // ONE INTERVAL, NOT ONE MINUTE. A weekly task an hour late is still this week's
@@ -47,7 +47,7 @@
 // so rows this file has already created keep their ids.
 
 const v = new URL(import.meta.url).search;
-const { overtaken, spawn, successorId, addSuccessor, replacedOccurrences } = await import(`./repeat.js${v}`);
+const { overtaken, currentRound, spawn, successorId, addSuccessor, replacedOccurrences } = await import(`./repeat.js${v}`);
 const { alarmCleared } = await import(`./alarm.js${v}`);
 const { nowLocal } = await import(`./mvp.clock.js${v}`);
 
@@ -78,7 +78,9 @@ export async function catchUpRepeats(store) {
       closed_at: now,
       updated_at: now,
     });
-    const next = spawn({ ...closed }, successorId(task), now);
+    // THE ROUND THAT IS ACTIVE NOW, not the next future one (session 171): an
+    // hourly task missed at 2pm and caught at 3:00 becomes the 3pm round.
+    const next = spawn({ ...closed }, successorId(task), now, currentRound(task, now));
     // No next date means a rule that cannot step — a malformed interval. The
     // occurrence is left exactly as it was rather than being closed with
     // nothing to replace it, which would delete a commitment to fix a bug.
@@ -97,8 +99,8 @@ export async function catchUpRepeats(store) {
  * A real removal, the same call as `Delete for good`, so it reaches the server
  * and every other device through the store. Run after `catchUpRepeats()` on
  * open, so a row that call has just closed is judged in the same pass, and
- * again when the app is looked at, because a phone left open overnight never
- * opens again.
+ * again when the app is looked at and once a minute, because a phone left
+ * open never opens again and an hourly repeat turns over within the hour.
  *
  * The store is handed in, for the reason `catchUpRepeats()` gives.
  *

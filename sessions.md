@@ -4806,3 +4806,19 @@ Not touched: open rows, one-offs, and the last occurrence of a series ended with
 This shortens session 125's "the miss stays visible and countable": a missed occurrence is visible only until its successor's day. The account screen's counts fall with it. Workflow repeat steps follow the same rule, because each round is a task spawned the same way; `owed()` already skips repeat rounds.
 
 `check_writes.mjs` gained nine assertions. No Kotlin change, no schema change.
+
+---
+
+## Session 171 — 16 December 2026
+
+**A replaced occurrence goes when the next one becomes active, not when its day begins.** Shell 87. His correction to 170: "A missed instance should be visible till its next instance is activated, not on the next day. If I have a repeat instance every hour, it should vanish on next instance (every hour)."
+
+`activeFrom(task)` in `repeat.js` says when an occurrence becomes active: its own time for a task with a clock time (`point`), the start of its day for anything else (a `due_at` with no time is 23:59:59 and a band's is its midpoint, so neither is when it began). `earliest_start` is not read, because `spawn()` copies it unchanged from the closed occurrence. `replacedOccurrences()` now compares the successor's `activeFrom` with the clock.
+
+Three changes followed, because with the catch-up as it was his hourly example could not happen:
+
+1. **`overtaken()` asks whether the next round is ACTIVE.** For timed tasks that is what it already asked. For a task with no time it is now the start of the next round's day, not that day's 23:59:59.
+2. **The catch-up spawns the round that is active now** (`currentRound()`), not the next future one. Before, an hourly task missed at 2pm and caught at 3:00 jumped to 4pm, and the 3pm round never existed. Now 2pm is cancelled and 3pm appears, overdue by however long the catch-up took. Its own ring has gone, so `nextRing()` gives 4pm. `spawn()` takes the due date as an optional fourth argument. The derived successor id is unchanged, so a late lock-screen Done still cannot double the row.
+3. **Catch-up and erase run every minute** while the app is open, as well as on open and when it is looked at again (they were on open only, and the erase every ten minutes).
+
+`check_writes.mjs`: the catch-up assertion "dated in the future" is replaced by "dated on the round that is active now". Its replaced-occurrence block was rewritten for the new rule and gained the catch-up and no-time cases.

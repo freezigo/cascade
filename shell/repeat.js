@@ -285,8 +285,7 @@ export async function addSuccessor(store, next, existing) {
  * that completion can take it away again. Without it, undoing a done leaves two
  * rows: the one that came back and the one that was created.
  */
-export function spawn(closed, newId, now) {
-  const due = nextDue(closed, now);
+export function spawn(closed, newId, now, due = nextDue(closed, now)) {
   if (!due) return null;
   return {
     ...closed,
@@ -322,6 +321,12 @@ export function spawn(closed, newId, now) {
  * this week's task, and moving it would take away a row a person meant to
  * clear. Only when the NEXT scheduled date has itself arrived is this
  * occurrence a thing the schedule has left behind.
+ *
+ * "ARRIVED" MEANS ACTIVE (session 171, his rule: a missed instance is visible
+ * until its next instance is activated). For a task with a clock time that is
+ * the same as before, the next round's time. For a task with no time it is the
+ * START of the next round's day, where it used to be that day's 23:59:59, so a
+ * daily task with no time missed on Monday is moved on as Tuesday begins.
  */
 export function overtaken(task, now) {
   const rule = task?.recurrence;
@@ -330,24 +335,75 @@ export function overtaken(task, now) {
   // is imported BY `cards.js`'s consumers and by `alarm.js`, and an import back
   // into `cards.js` would be the graph's one cycle. One line, and named here.
   if (task.task_state !== "ready" || task.archived) return false;
-  const anchor = task.first_due_at || task.due_at;
-  return step(parse(anchor), rule) <= parse(now);
+  return currentRound(task, now) !== null;
 }
 
 /**
- * PAST OCCURRENCES THAT HAVE BEEN REPLACED (session 170, his four answers).
+ * THE ROUND THAT IS ACTIVE NOW, for an occurrence the schedule has left
+ * behind: the latest scheduled round after this one whose `activeFrom()` has
+ * arrived, or null when the next round is not active yet (session 171).
+ *
+ * This is what the catch-up spawns. It used to spawn the next FUTURE round, so
+ * an hourly task missed at 2pm and caught at 3:00 jumped to 4pm and the 3pm
+ * round never existed; he wants the 3pm round to be the one on the list at 3pm.
+ *
+ * Walked, not computed, because whether a round is active depends on its
+ * anchor as well as its instant. The cap is a guard on a malformed rule, not a
+ * limit any real schedule reaches: 200000 minutes is over four months closed.
+ */
+export function currentRound(task, now) {
+  const rule = task?.recurrence;
+  if (!rule || !rule.unit || !task.due_at || !now) return null;
+  const anchor = task.first_due_at || task.due_at;
+  const offset = offsetOf(anchor);
+  const at = parse(String(now));
+  const live = (t) => {
+    const from = activeFrom({ ...task, due_at: write(t, offset) });
+    return from !== "" && parse(from) <= at;
+  };
+  let round = step(parse(anchor), rule);
+  if (!(round > parse(anchor)) || !live(round)) return null;
+  for (let i = 0; i < 200000; i++) {
+    const after = step(round, rule);
+    if (!(after > round) || !live(after)) break;
+    round = after;
+  }
+  return write(round, offset);
+}
+
+/**
+ * WHEN AN OCCURRENCE BECOMES THE ACTIVE ONE (session 171, his correction).
+ *
+ * A task with a clock time (`point`) is active from that time: an hourly
+ * repeat's 3pm round is active at 3pm. Anything else (a date with no time, a
+ * deadline, a band) is active from the start of its day, because its `due_at`
+ * is the END of the day or a band's midpoint and neither is when it began.
+ * `earliest_start` is not used: `spawn()` copies it from the closed occurrence
+ * unchanged, so on a successor it names the wrong day.
+ */
+export function activeFrom(task) {
+  const due = String(task?.due_at ?? "");
+  if (!due) return "";
+  if (task.date_anchor === "point" && task.has_time !== false) return due;
+  return due.slice(0, 10) + "T00:00:00" + due.slice(19);
+}
+
+/**
+ * PAST OCCURRENCES THAT HAVE BEEN REPLACED (session 170, corrected in 171).
  *
  * "Instances of repeat tasks need to get deleted once the next instance is
  * activated." A closed occurrence of a repeat (done, or cancelled by the
- * catch-up because it was missed) is ERASED once its successor's own calendar
- * day has started. Not at the press: until then the row stays on the Done tab,
+ * catch-up because it was missed) is ERASED once its successor becomes active
+ * (`activeFrom()`). Not at the press: until then the row stays on the Done tab,
  * so a Done pressed by mistake can still be taken back with Undone, which
  * removes the successor and so removes the reason to erase.
  *
- *   done Monday 9pm, Tuesday spawned  → Monday stays until Tuesday begins
- *   missed Tuesday, Wednesday spawned → Tuesday goes when Wednesday begins
- *   minute and hour repeats           → the successor's day is today, so the
- *                                       closed one goes at the next sweep
+ * Session 170 erased on the successor's DAY. His correction (171): "If I have a
+ * repeat instance every hour, it should vanish on next instance (every hour)."
+ *
+ *   hourly, 2pm missed, 3pm spawned    → 2pm goes at 3pm
+ *   daily 9am, done Monday 9pm         → Monday goes Tuesday 9am
+ *   every Monday, no time              → last Monday goes as this Monday begins
  *
  * THE SUCCESSOR, NOT THE SERIES. A row is erased only when its own successor
  * exists (named by `spawned_from`, or by the derived id `successorId()` gives
@@ -356,16 +412,14 @@ export function overtaken(task, now) {
  * A one-off is never touched, nor is any open row.
  *
  * Read from one snapshot, so a chain closed over several days goes in one
- * sweep rather than one link a day.
- *
- * Calendar days are compared as the local date the stored instant carries
- * (every instant here is local time with its offset), the same day a person
- * sees on the row.
+ * sweep rather than one link at a time. Instants are compared on the same
+ * wall-clock reading `parse()` uses everywhere in this file.
  *
  * @returns {string[]} the ids to erase.
  */
 export function replacedOccurrences(tasks, now) {
-  const today = String(now ?? "").slice(0, 10);
+  const at = now ? parse(String(now)) : NaN;
+  if (Number.isNaN(at)) return [];
   const all = (tasks ?? []).filter(Boolean);
   const byId = new Map(all.map((t) => [t.id, t]));
   const childOf = new Map();
@@ -375,8 +429,9 @@ export function replacedOccurrences(tasks, now) {
     if (!t.recurrence?.unit) continue;
     if (t.task_state !== "done" && t.task_state !== "cancelled") continue;
     const next = childOf.get(t.id) ?? byId.get(successorId(t));
-    if (!next || next.id === t.id || !next.due_at) continue;
-    if (String(next.due_at).slice(0, 10) <= today) out.push(t.id);
+    if (!next || next.id === t.id) continue;
+    const from = activeFrom(next);
+    if (from && parse(from) <= at) out.push(t.id);
   }
   return out;
 }
