@@ -531,6 +531,19 @@ async function start() {
     const { catchUpRepeats } = await import(`./catchup.js${v}`);
     const { tasks } = await import(`./store.select.js${v}`);
     await catchUpRepeats(tasks);
+    // A closed occurrence whose successor's day has started is erased (session
+    // 170, his call), here and whenever the app is looked at again.
+    const { clearReplacedRepeats } = await import(`./catchup.js${v}`);
+    await clearReplacedRepeats(tasks);
+    const sweep = async () => {
+      try {
+        if (await clearReplacedRepeats(tasks)) {
+          window.dispatchEvent(new CustomEvent("cascade:store-changed", { detail: "repeats-cleared" }));
+        }
+      } catch (e) { console.warn("repeats:", e?.message ?? e); }
+    };
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") sweep(); });
+    setInterval(sweep, 10 * 60_000);
   } catch (e) {
     console.warn("catchup:", e?.message ?? e);
   }

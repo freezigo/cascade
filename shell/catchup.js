@@ -16,6 +16,10 @@
 // finished ones (`cards.js` reads both states), so the miss stays visible and
 // countable rather than being quietly deleted.
 //
+// SESSION 170 SHORTENED THAT, his call: the missed row is visible only until
+// its successor's own day begins, then `clearReplacedRepeats()` below erases it,
+// as it erases a done occurrence. A repeat's Done tab now holds today's closes.
+//
 // ONE INTERVAL, NOT ONE MINUTE. A weekly task an hour late is still this week's
 // task. The test is in `overtaken()` and it asks whether the NEXT scheduled
 // date has itself arrived.
@@ -43,7 +47,7 @@
 // so rows this file has already created keep their ids.
 
 const v = new URL(import.meta.url).search;
-const { overtaken, spawn, successorId, addSuccessor } = await import(`./repeat.js${v}`);
+const { overtaken, spawn, successorId, addSuccessor, replacedOccurrences } = await import(`./repeat.js${v}`);
 const { alarmCleared } = await import(`./alarm.js${v}`);
 const { nowLocal } = await import(`./mvp.clock.js${v}`);
 
@@ -84,4 +88,27 @@ export async function catchUpRepeats(store) {
     moved++;
   }
   return moved;
+}
+
+/**
+ * ERASE THE OCCURRENCES A REPEAT HAS REPLACED (session 170, his call). The
+ * rule is `replacedOccurrences()` in `repeat.js`; this is only the writing.
+ *
+ * A real removal, the same call as `Delete for good`, so it reaches the server
+ * and every other device through the store. Run after `catchUpRepeats()` on
+ * open, so a row that call has just closed is judged in the same pass, and
+ * again when the app is looked at, because a phone left open overnight never
+ * opens again.
+ *
+ * The store is handed in, for the reason `catchUpRepeats()` gives.
+ *
+ * @returns {number} how many rows were erased.
+ */
+export async function clearReplacedRepeats(store) {
+  const ids = replacedOccurrences(await store.all(), nowLocal());
+  let gone = 0;
+  for (const id of ids) {
+    try { await store.remove(id); gone++; } catch (e) { console.warn("clearReplacedRepeats:", e?.message ?? e); }
+  }
+  return gone;
 }

@@ -4790,3 +4790,19 @@ It is a link to the ERP's Today (`freezigo.github.io/#/dashboard`), not `history
 The ERP side (menu item, route, rights) is written up for the IT Manager project to apply, his call; nothing was pushed to `freezigo/ERP` from here.
 
 Still separate, his call to fix later: Cascade signs in against its own Supabase project, so a person from the ERP signs in to Cascade once per device. He plans to move the six or so Cascade users onto the ERP's login later.
+
+---
+
+## Session 170 — 16 December 2026
+
+**Past occurrences of a repeat are erased.** Shell 86. His ask: "Instances of repeat tasks need to get deleted once the next instance is activated." His four answers: when the next one's DAY starts (not at the press), ERASED for good (not hidden), DONE AND MISSED both, and the ones already there too.
+
+The rule is `replacedOccurrences()` in `repeat.js`: a done or cancelled row carrying a recurrence goes once its successor (by `spawned_from`, or by the id `successorId()` derives) has a due date whose local day has started. The successor's own state does not matter. Waiting for the day keeps Undone working on the night of the press: Undone removes the successor, and with it the reason to erase.
+
+Not touched: open rows, one-offs, and the last occurrence of a series ended with the bin, because nothing replaced it. Minute and hour repeats have their successor today, so their closed rows go at the next sweep.
+
+`clearReplacedRepeats(store)` in `catchup.js` does the writing through `store.remove`, the same real removal as `Delete for good`, so it reaches the server and the other devices (realtime DELETE, and the pull drops rows the server no longer has). It runs on open straight after `catchUpRepeats()`, whenever the app is looked at again, and every ten minutes, and announces `cascade:store-changed` when it erased anything. Existing rows are cleaned the first time build 86 opens.
+
+This shortens session 125's "the miss stays visible and countable": a missed occurrence is visible only until its successor's day. The account screen's counts fall with it. Workflow repeat steps follow the same rule, because each round is a task spawned the same way; `owed()` already skips repeat rounds.
+
+`check_writes.mjs` gained nine assertions. No Kotlin change, no schema change.

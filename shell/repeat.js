@@ -333,3 +333,50 @@ export function overtaken(task, now) {
   const anchor = task.first_due_at || task.due_at;
   return step(parse(anchor), rule) <= parse(now);
 }
+
+/**
+ * PAST OCCURRENCES THAT HAVE BEEN REPLACED (session 170, his four answers).
+ *
+ * "Instances of repeat tasks need to get deleted once the next instance is
+ * activated." A closed occurrence of a repeat (done, or cancelled by the
+ * catch-up because it was missed) is ERASED once its successor's own calendar
+ * day has started. Not at the press: until then the row stays on the Done tab,
+ * so a Done pressed by mistake can still be taken back with Undone, which
+ * removes the successor and so removes the reason to erase.
+ *
+ *   done Monday 9pm, Tuesday spawned  → Monday stays until Tuesday begins
+ *   missed Tuesday, Wednesday spawned → Tuesday goes when Wednesday begins
+ *   minute and hour repeats           → the successor's day is today, so the
+ *                                       closed one goes at the next sweep
+ *
+ * THE SUCCESSOR, NOT THE SERIES. A row is erased only when its own successor
+ * exists (named by `spawned_from`, or by the derived id `successorId()` gives
+ * it), whatever state the successor is in. So the LAST occurrence of a series
+ * that was ended with the bin keeps its Cancelled row: nothing replaced it.
+ * A one-off is never touched, nor is any open row.
+ *
+ * Read from one snapshot, so a chain closed over several days goes in one
+ * sweep rather than one link a day.
+ *
+ * Calendar days are compared as the local date the stored instant carries
+ * (every instant here is local time with its offset), the same day a person
+ * sees on the row.
+ *
+ * @returns {string[]} the ids to erase.
+ */
+export function replacedOccurrences(tasks, now) {
+  const today = String(now ?? "").slice(0, 10);
+  const all = (tasks ?? []).filter(Boolean);
+  const byId = new Map(all.map((t) => [t.id, t]));
+  const childOf = new Map();
+  for (const t of all) if (t.spawned_from && !childOf.has(t.spawned_from)) childOf.set(t.spawned_from, t);
+  const out = [];
+  for (const t of all) {
+    if (!t.recurrence?.unit) continue;
+    if (t.task_state !== "done" && t.task_state !== "cancelled") continue;
+    const next = childOf.get(t.id) ?? byId.get(successorId(t));
+    if (!next || next.id === t.id || !next.due_at) continue;
+    if (String(next.due_at).slice(0, 10) <= today) out.push(t.id);
+  }
+  return out;
+}

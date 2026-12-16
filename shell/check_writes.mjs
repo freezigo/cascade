@@ -23,8 +23,8 @@
 
 import { partAConfig as config } from "./config.js";
 import { applyOutcome } from "./alarm.apply.js";
-import { successorId, step, advanceTo, sentenceFor } from "./repeat.js";
-import { catchUpRepeats } from "./catchup.js";
+import { successorId, step, advanceTo, sentenceFor, replacedOccurrences } from "./repeat.js";
+import { catchUpRepeats, clearReplacedRepeats } from "./catchup.js";
 import { readFileSync } from "node:fs";
 import { resolve, fromEvent } from "./resolve.js";
 import { TASK_COLUMNS, toRow } from "./store.row.js";
@@ -507,6 +507,47 @@ console.log("\nEVERY FIELD HAS A COLUMN — the record and the table, both ways.
 
   // The ring's own cap had the same defect and is asserted where `nextRing`
   // lives, in `check_alarm.mjs`. This file does not import `alarm.js`.
+}
+
+// ------------------------------------------- replaced occurrences (session 170)
+{
+  // HIS FOUR ANSWERS: erase, on the successor's own day, done and missed both,
+  // the ones already there too.
+  const daily = { every: 1, unit: "day" };
+  const mon = task({ id: "mon", recurrence: daily, task_state: "done", closed_at: "2026-12-14T21:00:00+05:30",
+    due_at: "2026-12-14T09:00:00+05:30" });
+  const tue = task({ id: "tue", recurrence: daily, task_state: "cancelled", closed_at: "2026-12-16T08:00:00+05:30",
+    due_at: "2026-12-15T09:00:00+05:30", spawned_from: "mon" });
+  const wed = task({ id: "wed", recurrence: daily, due_at: "2026-12-16T09:00:00+05:30", spawned_from: "tue" });
+  const rows = [mon, tue, wed];
+
+  const late = replacedOccurrences(rows, "2026-12-14T23:30:00+05:30");
+  say(late.length === 0, "done on Monday night, Tuesday made: Monday stays until Tuesday begins (Undone still works)");
+  const tues = replacedOccurrences([mon, { ...tue, task_state: "ready", closed_at: null }], "2026-12-15T00:05:00+05:30");
+  say(tues.length === 1 && tues[0] === "mon", "Tuesday begins: Monday goes, the open Tuesday stays");
+  const both = replacedOccurrences(rows, "2026-12-16T06:00:00+05:30");
+  say(both.length === 2 && both.includes("mon") && both.includes("tue"),
+      "Wednesday begins: the done Monday and the missed Tuesday go in one sweep");
+  say(!both.includes("wed"), "and the open occurrence is never touched");
+
+  const oneOff = task({ id: "once", task_state: "done", closed_at: "2026-12-01T10:00:00+05:30" });
+  say(replacedOccurrences([oneOff], "2026-12-16T06:00:00+05:30").length === 0, "a one-off that is done is never erased");
+
+  const ended = task({ id: "end", recurrence: daily, task_state: "cancelled", due_at: "2026-12-10T09:00:00+05:30" });
+  say(replacedOccurrences([ended], "2026-12-16T06:00:00+05:30").length === 0,
+      "the last occurrence of a series ended with the bin keeps its Cancelled row: nothing replaced it");
+
+  const linked = task({ id: "old", recurrence: daily, task_state: "done", due_at: "2026-12-10T09:00:00+05:30" });
+  const byDerived = task({ id: successorId(linked), recurrence: daily, due_at: "2026-12-11T09:00:00+05:30" });
+  say(replacedOccurrences([linked, byDerived], "2026-12-16T06:00:00+05:30")[0] === "old",
+      "a successor found by its derived id counts as well as one named by spawned_from");
+
+  const store = fakeStore([mon, tue, wed]);
+  const gone = await clearReplacedRepeats(store);
+  const removes = store.calls.filter((c) => c[0] === "remove");
+  say(gone === 2 && removes.length === 2 && removes.every((c) => typeof c[1] === "string"),
+      "clearReplacedRepeats erases through store.remove(id), one call per row, and says how many");
+  say(store.rows().length === 1 && store.rows()[0].id === "wed", "and only the current occurrence is left");
 }
 
 console.log(`\n${bad === 0 ? "CHECK WRITES: PASS" : `CHECK WRITES: ${bad} FAILED`}\n`);
