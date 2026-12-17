@@ -16,6 +16,7 @@ import { habitKey, habitsOf, learnedFor, habitLines, SLIPPING } from "./habits.j
 import { actionOf, tapsOf, repeatOf, contextFor, workflowLines, KINDS } from "./chat.js";
 import { markDone, reopen, cancel, purge } from "./task.do.js";
 import { readFileSync } from "node:fs";
+import { duplicateOccurrences, seriesKey, addSuccessor } from "./repeat.js";
 
 let failed = 0;
 const say = (ok, what) => {
@@ -143,6 +144,35 @@ say(s.calls[0][0] === "remove" && s.calls[0][1] === spawned.id && s.calls[1][2].
 s = rec();
 await purge(s, closed);
 say(s.calls.length === 1 && s.calls[0][0] === "remove", "an erase is one remove");
+
+console.log("one open copy per series (build 89, his four Aaru D3 rows)");
+const daily = { every: 1, unit: "day" };
+const copy = (id, due, upd, over = {}) => ({ id, title: "Aaru D3", normalised: "aaru d3", task_state: "ready",
+  due_at: due, updated_at: upd, recurrence: daily, step_id: "", ...over });
+const four = [
+  copy("d44e8543", "2026-12-18T10:00:00+05:30", "2026-12-17T11:30:51+05:30"),
+  copy("893df8e2", "2026-12-18T10:00:00+05:30", "2026-12-17T13:00:22+05:30"),
+  copy("b5f14e88", "2026-12-18T10:00:00+05:30", "2026-12-17T13:00:22+05:30"),
+  copy("e540daee", "2026-12-18T10:00:00+05:30", "2026-12-17T13:00:22+05:30"),
+];
+const gone = duplicateOccurrences(four);
+say(gone.length === 3 && !gone.includes("893df8e2"), "four open copies of one series keep one: the newest touched, then the smallest id");
+say(JSON.stringify(duplicateOccurrences([...four].reverse()).sort()) === JSON.stringify([...gone].sort()),
+  "every device picks the same keeper, whatever order its store returns");
+say(duplicateOccurrences([copy("a", "2026-12-17T10:00:00+05:30", "x"), copy("b", "2026-12-18T10:00:00+05:30", "y")])[0] === "b",
+  "of two dates, the earlier (the one actually owed) is kept");
+say(duplicateOccurrences([copy("a", "2026-12-18T10:00:00+05:30", "x"), copy("b", "2026-12-18T10:00:00+05:30", "y", { task_state: "done" })]).length === 0,
+  "a closed copy is not a duplicate: the replaced-occurrence rule owns it");
+say(duplicateOccurrences([copy("a", "d", "x"), copy("b", "d", "y", { recurrence: { every: 2, unit: "day" } })]).length === 0,
+  "a different rule is a different series");
+say(duplicateOccurrences([copy("a", "d", "x", { step_id: "s1" }), copy("b", "d", "y", { step_id: "s2" })]).length === 0,
+  "workflow steps are never merged");
+say(seriesKey({ title: "x", recurrence: null }) === "", "a one-off has no series");
+const st = rec();
+await addSuccessor(st, copy("new", "2026-12-18T10:00:00+05:30", "z"), [four[0]]);
+say(st.calls.length === 0, "a successor is not added when an open copy of its series already sits on that date");
+await addSuccessor(st, copy("new", "2026-12-19T10:00:00+05:30", "z"), [four[0]]);
+say(st.calls.length === 1, "it is added when the date is new");
 
 console.log(failed ? `\n${failed} FAILED` : "\nall chat checks pass");
 process.exit(failed ? 1 : 0);

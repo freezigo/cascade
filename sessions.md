@@ -4855,3 +4855,13 @@ Also: the account screen's "Not built yet" list no longer says workflows are unb
 ### Open
 - The function was not run against Anthropic from here: the Cascade Supabase project is in an organisation this connector cannot reach.
 - A workflow step's question cannot be answered from the chat; the list asks it.
+
+---
+
+## Session 173 — 17 December 2026
+
+**Shell 89.** Three things from his first try of the chat.
+
+1. **The function deployed was Supabase's "Hello" template**, which answers `{"message":"Hello undefined!"}` with 200, so the chat drew an empty bubble. `chat.bridge.js` now says what came back when a reply has neither words nor actions.
+2. **Verify JWT was off on that deploy.** `cascade-chat` now asks Supabase Auth who the token belongs to on every call and refuses anyone not signed in, so the key is safe with the switch either way.
+3. **Four open "Aaru D3" (every day at 10am, PC and phone).** His export showed three open copies with three different parents by 15 Dec; the 17 Dec catch-up carried each forward. Successor ids are derived per parent, so two devices closing two different copies make two series. `repeat.js` gains `seriesKey()` (same words, same rule) and `duplicateOccurrences()`; `addSuccessor()` refuses a second open copy of a series on the same date, and `clearReplacedRepeats()` erases the extras. Keeper: earliest due, then newest touched, then smallest id, so every device erases the same rows. In his export it keeps one Aaru D3 and erases three; no other series is affected. Cost: two series deliberately kept under identical words and rule would merge.

@@ -272,6 +272,12 @@ export async function addSuccessor(store, next, existing) {
   if (!next) return false;
   const here = existing ?? (await store.all());
   if (here.some((t) => t && t.id === next.id)) return false;
+  // AND NOT A SECOND COPY UNDER ANOTHER ID (build 89). The id is derived from
+  // the occurrence being closed, so two devices closing two DIFFERENT copies of
+  // one series derive two different ids, and both survive. An open occurrence
+  // of the same series already sitting on the same date is the same row.
+  const key = seriesKey(next);
+  if (key && here.some((t) => t && isOpenOccurrence(t) && seriesKey(t) === key && t.due_at === next.due_at)) return false;
   await store.add(next);
   return true;
 }
@@ -432,6 +438,58 @@ export function replacedOccurrences(tasks, now) {
     if (!next || next.id === t.id) continue;
     const from = activeFrom(next);
     if (from && parse(from) <= at) out.push(t.id);
+  }
+  return out;
+}
+
+// ------------------------------------------------------------ one series
+//
+// THE RULE SINCE SESSION 91 IS ONE OPEN OCCURRENCE PER SERIES, and on 17 Dec
+// his "Aaru D3" (every day at 10am, two devices) had four open, all due the
+// next morning. The export showed how: by 15 Dec there were already three open
+// copies with three different parents, and every catch-up after that carried
+// each one forward on its own chain. Successor ids are derived per PARENT, so
+// nothing ever saw them as one series.
+//
+// A series has no id of its own and adding one is a migration. Its identity is
+// what a person would call it: the same words and the same rule. Two series a
+// person deliberately keeps under identical words and an identical rule would
+// merge, which is the cost, stated.
+
+const isOpenOccurrence = (t) => t.task_state !== "done" && t.task_state !== "cancelled" && !t.archived;
+
+/** The series a repeating task belongs to, or "" for anything else. Workflow steps are never merged. */
+export function seriesKey(t) {
+  if (!t?.recurrence?.unit || t.step_id) return "";
+  const words = String(t.normalised || t.title || "").trim().toLowerCase();
+  return words ? `${words}|${t.recurrence.every}|${t.recurrence.unit}` : "";
+}
+
+/**
+ * The ids of every open copy of a series beyond the one kept.
+ *
+ * THE KEEPER IS CHOSEN THE SAME WAY ON EVERY DEVICE, so two phones sweeping
+ * at once erase the same rows: the earliest due (the occurrence actually
+ * owed), then the most recently touched (the one he last edited), then the
+ * smallest id.
+ */
+export function duplicateOccurrences(tasks) {
+  const groups = new Map();
+  for (const t of tasks ?? []) {
+    if (!t || !isOpenOccurrence(t)) continue;
+    const key = seriesKey(t);
+    if (!key) continue;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(t);
+  }
+  const out = [];
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    list.sort((a, b) =>
+      String(a.due_at || "9").localeCompare(String(b.due_at || "9"))
+      || String(b.updated_at || "").localeCompare(String(a.updated_at || ""))
+      || String(a.id).localeCompare(String(b.id)));
+    for (const t of list.slice(1)) out.push(t.id);
   }
   return out;
 }

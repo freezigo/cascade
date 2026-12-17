@@ -47,7 +47,7 @@
 // so rows this file has already created keep their ids.
 
 const v = new URL(import.meta.url).search;
-const { overtaken, currentRound, spawn, successorId, addSuccessor, replacedOccurrences } = await import(`./repeat.js${v}`);
+const { overtaken, currentRound, spawn, successorId, addSuccessor, replacedOccurrences, duplicateOccurrences } = await import(`./repeat.js${v}`);
 const { alarmCleared } = await import(`./alarm.js${v}`);
 const { nowLocal } = await import(`./mvp.clock.js${v}`);
 
@@ -107,7 +107,10 @@ export async function catchUpRepeats(store) {
  * @returns {number} how many rows were erased.
  */
 export async function clearReplacedRepeats(store) {
-  const ids = replacedOccurrences(await store.all(), nowLocal());
+  const all = await store.all();
+  // And every open copy of a series beyond the one kept (build 89): the rule
+  // is `duplicateOccurrences()` in `repeat.js`.
+  const ids = [...new Set([...replacedOccurrences(all, nowLocal()), ...duplicateOccurrences(all)])];
   let gone = 0;
   for (const id of ids) {
     try { await store.remove(id); gone++; } catch (e) { console.warn("clearReplacedRepeats:", e?.message ?? e); }
