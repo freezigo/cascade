@@ -20,8 +20,9 @@ const { listOnly } = await import(`./resolve.js${v}`);
 const { tasks, mode, sync } = await import(`./store.select.js${v}`);
 const { pushed } = await import(`./push.js${v}`);
 const { matchTier } = await import(`./search.js${v}`);
-const { spawn, nextDue, successorId, addSuccessor } = await import(`./repeat.js${v}`);
-const { alarmCleared } = await import(`./alarm.js${v}`);
+// Done, Undone, the bin and the erase are in `task.do.js` (session 172): the
+// chat closes and reopens tasks too, and one set of rules serves both.
+const DO = await import(`./task.do.js${v}`);
 const { nowLocal } = await import(`./mvp.clock.js${v}`);
 const { readClashes, readClashDialog, readDeadlineClashes, readDeadlineDialog } =
   await import(`./clash.js${v}`);
@@ -48,7 +49,7 @@ const now = nowLocal;
 // screen's question and not the engine's.
 const narrow = window.matchMedia("(max-width: 600px)");
 
-export function mountList(root, { openEdit, openAccount, openAlarms, onTasks, openReceived, openFlows } = {}) {
+export function mountList(root, { openEdit, openAccount, openAlarms, onTasks, openReceived, openFlows, openChat } = {}) {
   let tab = "Tasks";
   let slot = "Today";
   let filter = "";
@@ -108,73 +109,22 @@ export function mountList(root, { openEdit, openAccount, openAlarms, onTasks, op
     if (flowRules && !(await flowGuard(task, what))) return;
 
     if (what === "done") {
-        // `alarmCleared()` rather than three fields written by hand (session
-      // 125): the lock-screen Done cleared the snooze and the unanswered
-      // marker and this one did not, so a task finished in the app kept a
-      // snooze that outlived it and came back at the top of the list the
-      // moment Undone was pressed. One function, called by everything that
-      // ends or moves an alarm.
-      await tasks.update(id, alarmCleared({ ...task, task_state: "done", closed_at: now(), updated_at: now() }));
-      // A repeat spawns its next occurrence. NOT "here and only here", which is
-      // what this comment used to claim and what was false in four places by
-      // session 128 — the lock screen's DONE and CANCEL and `catchup.js` all
-      // close an occurrence and all spawn. The id is DERIVED from the
-      // occurrence being closed, so whichever of them gets there first, and
-      // however many of them get there, there is exactly one successor.
-      const next = spawn({ ...task, task_state: "done" }, successorId(task), now());
-      await addSuccessor(tasks, next, all);
+      // Clears the alarm and spawns a repeat's next occurrence: `task.do.js`.
+      await DO.markDone(tasks, task, all, now());
       say(`Done "${task.title}"`);
     } else if (what === "undone") {
-      // Undoing a done takes back what the done created, so the press leaves
-      // one row rather than two.
-      for (const t of all) if (t.spawned_from === id) await tasks.remove(t.id);
-      // A REVIVED REPEAT LANDS ON ITS NEXT SCHEDULED DATE (session 129, his
-      // report: "Revive doesn't work — the task goes away and comes back").
-      //
-      // It was not the sync. `catchup.js` runs on every open and closes any
-      // repeat the calendar has walked past, so reviving a week-old weekly task
-      // put a stale occurrence back and the next open cancelled it again. The
-      // press worked perfectly and was undone before he could see it.
-      //
-      // Reviving a repeat means the person wants it back, and a repeat only
-      // exists in the future, so it comes back on the next date its own rule
-      // gives. `first_due_at` goes with it: a push that moved the occurrence
-      // that was closed has nothing to say about the one being reopened. A
-      // one-off is reopened exactly where it was, overdue and visibly so.
-      const due = nextDue(task, now());
-      const back = due
-        ? { due_at: due, first_due_at: null, alarm_snoozed_until: null, alarm_unanswered_at: null }
-        : {};
-      await tasks.update(id, {
-        ...task, ...back, task_state: "ready", closed_at: null, updated_at: now(),
-      });
+      // Takes back what the Done created; a repeat lands on its next date.
+      await DO.reopen(tasks, task, all, now());
       say(`Back "${task.title}"`);
     } else if (what === "pin") {
       await tasks.update(id, { ...task, pinned: !task.pinned, updated_at: now() });
     } else if (what === "delete") {
-      // A DELETE IS A CANCELLATION (session 130, his ask: "deleted tasks should
-      // also show as Cancelled in the Done tab").
-      //
-      // The bin used to erase the row, and a task that leaves no trace is a
-      // task nobody can answer a question about: what was that thing I dropped
-      // last Tuesday, and did I drop it on purpose. Cancelled says both. It is
-      // also the same state the catch-up and the lock screen already write, so
-      // the Done tab holds one kind of closed row and not two.
-      //
-      // `Revive` on the Done tab brings it back whole, which is what makes
-      // this safe now that undo is gone (session 132).
-      await tasks.update(id, alarmCleared({
-        ...task, task_state: "cancelled", closed_at: now(), updated_at: now(),
-      }));
+      // A DELETE IS A CANCELLATION (session 130). Revive brings it back.
+      await DO.cancel(tasks, task, now());
       say(`Cancelled "${task.title}"`);
     } else if (what === "purge") {
-      // THE ONE PATH THAT ERASES, and with undo gone (session 132) it is the
-      // one press in this app that cannot be taken back. It is reachable only
-      // from a row that is already closed and cancelled, so it takes two
-      // decisions on two screens — which is the whole of its protection now,
-      // and enough: without it nothing could ever leave the store, and a list
-      // you cannot clean is one you stop reading.
-      await tasks.remove(id);
+      // THE ONE PATH THAT ERASES, reachable only from a closed row.
+      await DO.purge(tasks, task);
       say(`Deleted "${task.title}"`);
     } else if (what === "push") {
       const card = cardsFor().find((c) => c.card_id === id);
@@ -295,6 +245,15 @@ export function mountList(root, { openEdit, openAccount, openAlarms, onTasks, op
     flowsBtn.type = "button";
     flowsBtn.addEventListener("click", () => openFlows());
     tools.appendChild(flowsBtn);
+  }
+  // THE CHAT (session 172, his answer: "a chat button inside cascade"). On the
+  // tools row beside Workflows, because both are places you go to make
+  // something rather than rows you act on.
+  if (openChat) {
+    const chatBtn = el("button", "flows-btn chat-btn", "Chat");
+    chatBtn.type = "button";
+    chatBtn.addEventListener("click", () => openChat());
+    tools.appendChild(chatBtn);
   }
   tools.appendChild(acct);
   const syncSlot = el("div", "sync-slot");

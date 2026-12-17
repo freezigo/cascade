@@ -31,6 +31,8 @@ const { removeSpans } = await import(`./mvp.words.js${v}`);
 const { el, button } = await import(`./mvp.paint.js${v}`);
 const { makeDates, storedWhen, when } = await import(`./mvp.chips.js${v}`);
 const { alarmCleared } = await import(`./alarm.js${v}`);
+// HABITS (session 172, his answer: what the chat learns applies to the box too).
+const H = await import(`./habits.js${v}`);
 
 export function mountEdit(root, { taskId = null, onBack, inPanel = false } = {}) {
   let line = "";
@@ -56,6 +58,10 @@ export function mountEdit(root, { taskId = null, onBack, inPanel = false } = {})
   let notesText = "";
   let newId = crypto.randomUUID();
   let all = [];
+  // Habits, recomputed whenever the store is (session 172), and what they set
+  // on the line being typed, for the note under Low/Normal/High.
+  let habits = new Map();
+  let learned = null;
   // The record this screen is editing, kept rather than looked up. See `bind`.
   let heldTask = null;
   let toast = null;
@@ -132,12 +138,25 @@ export function mountEdit(root, { taskId = null, onBack, inPanel = false } = {})
 
   /** The line as the engine sees it, or null when there is no capture in it. */
   function read() {
+    learned = null;
+    const first = readWith(sigTap);
+    // A NEW TASK WITH NO TAP STARTS WHERE HIS HABITS SAY (session 172). A tap
+    // on Low/Normal/High always wins, and a stored task being edited is never
+    // touched: learning sets a starting point, it does not overrule him.
+    if (!first || sigTap !== null || boundId) return first;
+    const l = H.learnedFor(first.task, habits, partAConfig);
+    if (!l) return first;
+    learned = l;
+    return readWith(l.significance) ?? first;
+  }
+
+  function readWith(sig) {
     try {
       return resolve({
         typed_line: line,
         chip_spans: chipSpan ? [{ start: chipSpan.start, end: chipSpan.end }] : [],
         type_chip_tap: typeTap,
-        significance_tap: sigTap,
+        significance_tap: sig,
         duration_tap: durTap,
         firmness_tap: firmTap,
         notes_text: notesText,
@@ -512,6 +531,8 @@ export function mountEdit(root, { taskId = null, onBack, inPanel = false } = {})
       sig.appendChild(hit);
     }
     doRow.appendChild(sig);
+    // Says why High is already lit, so a learned value is never a mystery.
+    if (learned && sigTap === null) doRow.appendChild(el("div", "alarm-note learned-note", learned.why));
     const go = button("go", out ? out.capture.add_button : "Add", commit);
     go.disabled = !out;
     doRow.appendChild(go);
@@ -855,6 +876,7 @@ export function mountEdit(root, { taskId = null, onBack, inPanel = false } = {})
 
   async function reload() {
     all = await tasks.all();
+    habits = H.habitsOf(all);
     paint();
   }
 

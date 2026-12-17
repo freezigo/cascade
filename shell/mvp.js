@@ -103,6 +103,7 @@ window.addEventListener("popstate", (e) => {
   if (name === "received") { showReceived(false); return; }
   if (name === "given") { showGiven(false); return; }
   if (name === "flows") { showFlows(false); return; }
+  if (name === "chat") { showChat(false); return; }
   // NOT the builder, for the reason the offer screen is not restored: it is
   // mounted around one template or one run, and the history entry carries only
   // a name. A back onto it lands on the Workflows screen it was opened from.
@@ -183,6 +184,7 @@ async function showList() {
     openAlarms: () => showAlarms(),
     openReceived: () => showReceived(),
     openFlows: () => showFlows(),
+    openChat: () => showChat(),
     onTasks: (tasks) => { bar?.setTasks(tasks); detail?.draw(); },
     onGo: null,
   });
@@ -416,6 +418,21 @@ async function showBuilder(args, push = true) {
     say: (text) => flashLine(text),
   });
 }
+
+/**
+ * THE CHAT (session 172). Whole-window like the workflow screens: a
+ * conversation wants the width, and on the wide layout the capture panel
+ * beside it would be a second box to type into.
+ */
+async function showChat(push = true) {
+  const m = await load("mvp.chat.js", "The chat");
+  if (!m) return;
+  route = "chat";
+  mark("chat", push);
+  closeWide();
+  await put(screen, m.mountChat, "chat", { close: () => history.back() });
+}
+window.addEventListener("cascade:open-chat", () => { if (started) showChat(); });
 
 /** One line at the foot of a whole-window screen, gone after a few seconds. */
 function flashLine(text) {

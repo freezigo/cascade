@@ -48,7 +48,6 @@ const open = (t) => t.task_state === "ready" && !t.archived;
 const NOT_BUILT = [
   ["Alarms in the browser", "A web page cannot wake a phone, loop a sound through Do Not Disturb, or draw over a lock screen. The Android build rings; this copy records the alarm and stays quiet. Not a gap: a decision about where ringing lives.", "decided"],
   ["Reminder timing", "Lead times, repeats and the notification budget are set and read by nothing yet.", "Part B"],
-  ["Workflow", "One task activating the next. Decided in full — dependencies, and/or, if/else, bounded loops — and no column exists yet.", "Part C"],
   ["Projects", "`project_id` is on every record and nothing writes it. No grouping screen.", "Part C"],
   ["Cancel and Archive", "Both are `row_action` members with no control anywhere. A row carries Pin, Delete and its push targets.", "decided"],
   ["Swipe on a row", "Buttons only, no gesture. A control hidden behind a swipe cannot be found by reading the screen.", "decided"],

@@ -31,7 +31,7 @@ Last contract change: Session 20, 1 August 2026. Ranking tiers, `card_reason` co
 Run app:   py -m http.server 8000, then http://localhost:8000/  (the app, and the only
            address there is; the same one the phone installs. No build step,
            and shell/config.js is checked against config.ts by gate2.py)
-Run tests (install the two tools first: npm i -g typescript eslint): python3 gate2.py && python3 selftest.py && node gate4.mjs && node shell/check_loud.mjs && node shell/check_alarm.mjs && node shell/check_search.mjs && node shell/check_writes.mjs && node shell/check_calendar.mjs && node shell/check_offers.mjs && node shell/check_flow.mjs
+Run tests (install the two tools first: npm i -g typescript eslint): python3 gate2.py && python3 selftest.py && node gate4.mjs && node shell/check_loud.mjs && node shell/check_alarm.mjs && node shell/check_search.mjs && node shell/check_writes.mjs && node shell/check_calendar.mjs && node shell/check_offers.mjs && node shell/check_flow.mjs && node shell/check_chat.mjs
 Run key:   node gate4.mjs   (--verbose for the engine's own log lines, --section B for one section)
 
 ## VERSIONS
@@ -40,7 +40,7 @@ Run key:   node gate4.mjs   (--verbose for the engine's own log lines, --section
   contract     62
   config       a.23
   answer_key   29
-  shell        87
+  shell        88
   gate1        signed on example 35
   gate2        signed on contract 32
   gate3        signed on shell 1

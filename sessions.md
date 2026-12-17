@@ -4822,3 +4822,36 @@ Three changes followed, because with the catch-up as it was his hourly example c
 3. **Catch-up and erase run every minute** while the app is open, as well as on open and when it is looked at again (they were on open only, and the erase every ten minutes).
 
 `check_writes.mjs`: the catch-up assertion "dated in the future" is replaced by "dated on the round that is active now". Its replaced-occurrence block was rewritten for the new rule and gained the catch-up and no-time cases.
+
+---
+
+## Session 172 — 17 December 2026
+
+**A chat inside Cascade.** Shell 88. His answers: a Chat button inside Cascade; single and repeat tasks save straight away; a workflow, a hand-off, a cancel and an erase need a Yes, and a cancel names what it cancels; the chat can change, finish, bring back and undo; it learns from HABITS (what he pushes, finishes late, leaves unanswered), applied to the chat AND to the box; a separate Anthropic key.
+
+| Piece | File |
+|---|---|
+| The help file, read by people and by the model | `HELP.md` |
+| The server half: Anthropic call, key as a secret, Verify JWT on, tools | `supabase/functions/cascade-chat/index.ts` |
+| Which calls run, which wait for Yes, which are refused | `shell/chat.js` |
+| Habits and the learned High | `shell/habits.js` |
+| Done, Undone, bin, erase, shared with the list | `shell/task.do.js` (`mvp.list.js` now calls it) |
+| The calls, the writes, the undo records | `shell/chat.bridge.js` |
+| Screen 5 | `shell/mvp.chat.js`, Chat button on the list's tools row |
+| The twelfth check | `shell/check_chat.mjs` |
+
+**The model never writes.** It returns tool calls; `chat.js` checks each one against the store and `chat.bridge.js` writes through `resolve()`, `task.do.js`, `offer.bridge.js` and `flow.bridge.js`, so a chat task is made the way the box makes one. A workflow is also run through `problemsIn()` before its Yes card is drawn.
+
+**Undo is back, in one place and a different shape.** Session 132 removed the old undo because one stored entry restoring a record with an old stamp is wrong for a merging store. The chat's undo holds the record as it was, in memory, for the life of the chat, and writes it again NOW with a fresh stamp. An erase is undone by adding the record back.
+
+**Learning.** A kind of task (the verb, or the first word for a verb the lexicon does not know) with 5 or more dated tasks that is pushed 1.5 times on average, or finished late half the time or more (late from `first_due_at`), starts a NEW task at High when nothing was tapped. The box shows why under Low/Normal/High; a tap wins; an edit is never touched. Unanswered alarms are told to the model only. Thresholds live in `habits.js`; `config.learning.min_samples` is read.
+
+**HELP.md is fetched live by the function**, so the bot and the help file cannot drift.
+
+Also: the account screen's "Not built yet" list no longer says workflows are unbuilt.
+
+**What he has to do:** create the key, deploy the function with Verify JWT on, add the secret, push. No migration, no Kotlin, no APK.
+
+### Open
+- The function was not run against Anthropic from here: the Cascade Supabase project is in an organisation this connector cannot reach.
+- A workflow step's question cannot be answered from the chat; the list asks it.

@@ -416,3 +416,33 @@
   text-decoration: none;
   white-space: nowrap;
 }
+
+/* ---------------------------------------------------------------- the chat
+   Session 172. Screen 5: a log and one box. The person's words sit right on
+   the sunk colour, the bot's on a card; an action is a bordered card inside
+   the bot's turn, because it is the thing that changed the list. */
+[data-screen="chat"] .bar { display: flex; gap: calc(var(--step) * 2); justify-content: space-between; }
+.chat-log { display: flex; flex-direction: column; gap: calc(var(--step) * 3); padding-bottom: calc(var(--step) * 30); }
+.chat-msg { max-width: 92%; border-radius: var(--r-card); padding: calc(var(--step) * 3) calc(var(--step) * 4); line-height: 1.45; }
+.chat-me { align-self: flex-end; background: var(--sunk); }
+.chat-bot { align-self: flex-start; background: var(--sheet); box-shadow: var(--lift); }
+.chat-wait { color: var(--quiet); font-style: italic; }
+.chat-text { white-space: pre-wrap; }
+.chat-card { margin-top: calc(var(--step) * 3); border: 1px solid var(--edge); border-radius: calc(var(--r-card) - 6px); padding: calc(var(--step) * 3); }
+.chat-card-what { font-weight: 600; }
+.chat-card-line { font-size: 13px; color: var(--quiet); margin-top: var(--step); }
+.chat-card-said { font-size: 13px; margin-top: calc(var(--step) * 2); }
+.chat-card .alarm-acts { margin-top: calc(var(--step) * 2); }
+.chat-ask { border-color: var(--signal); }
+.chat-refused, .chat-failed { border-color: rgba(192, 73, 43, 0.4); }
+.chat-refused .chat-card-said, .chat-failed .chat-card-said { color: var(--warn); }
+.chat-undone, .chat-declined, .chat-gone { opacity: 0.6; }
+.chat-form {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
+  display: flex; gap: calc(var(--step) * 2); align-items: flex-end;
+  padding: calc(var(--step) * 3) calc(var(--step) * 4) calc(var(--step) * 3 + env(safe-area-inset-bottom));
+  background: var(--paper); border-top: 1px solid var(--edge);
+}
+.chat-form .chat-box { flex: 1; min-height: 44px; margin: 0; }
+.chat-btn { white-space: nowrap; }
+.dorow .learned-note { flex-basis: 100%; order: 3; }
