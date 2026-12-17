@@ -5,7 +5,7 @@ How Cascade works, in simple words. Written for two readers:
 - **People using Cascade.** Part 1.
 - **The Cascade help bot.** Part 1 plus Part 2, which says how to make tasks and workflows for a person from a chat.
 
-Matches **build 88** (17 December 2026). The build number shows at the top of the app. If the app does something this file does not describe, trust the app and tell the owner.
+Matches **build 89** (17 December 2026). The build number shows at the top of the app. If the app does something this file does not describe, trust the app and tell the owner.
 
 ---
 
@@ -416,7 +416,7 @@ Cascade does **not** have: swipe gestures, undo on the list (only inside the cha
 
 # Part 2. For the help bot
 
-This part tells the help bot how to make tasks and workflows from a chat. Facts here come from the app's code at build 88. The bot never writes anything itself: it calls a tool, and the app checks the call (`shell/chat.js`) and does the writing with the same rules the screens use (`shell/chat.bridge.js`).
+This part tells the help bot how to make tasks and workflows from a chat. Facts here come from the app's code at build 89. The bot never writes anything itself: it calls a tool, and the app checks the call (`shell/chat.js`) and does the writing with the same rules the screens use (`shell/chat.bridge.js`).
 
 ## 14. How the bot should talk
 

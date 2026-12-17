@@ -1,9 +1,13 @@
 // Cascade — the chat's server half (session 172). A Supabase Edge Function.
 //
 // WHY A SERVER AT ALL: the Anthropic key. In the page it would sit in every
-// phone's copy of the app. Here it is a Supabase secret, and only a signed-in
-// Cascade user reaches it: deploy with "Verify JWT" ON, so Supabase refuses a
-// call without a valid session before this code runs.
+// phone's copy of the app. Here it is a Supabase secret.
+//
+// IT CHECKS THE CALLER ITSELF (build 89). The first deploy had "Verify JWT"
+// off, and anyone holding the public URL could have spent the key. Rather
+// than depend on a dashboard switch, every call asks Supabase Auth who the
+// token belongs to and refuses anything that is not a signed-in user. Works
+// with the switch on or off.
 //
 // IT DECIDES NOTHING ABOUT TASKS. It hands the conversation, HELP.md and the
 // person's own context (built on their phone, from their own store) to the
@@ -20,6 +24,25 @@
 const KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
 const MODEL = Deno.env.get("CASCADE_CHAT_MODEL") ?? "claude-sonnet-5-5";
 const HELP_URL = Deno.env.get("CASCADE_HELP_URL") ?? "https://cascade.freezigo.in/HELP.md";
+// Both are provided to every Edge Function by Supabase itself.
+const SB_URL = Deno.env.get("SUPABASE_URL") ?? "";
+const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+
+/** The signed-in user's email, or "" when the token is missing or not a user. */
+async function whoIs(req: Request): Promise<string> {
+  const auth = req.headers.get("Authorization") ?? "";
+  if (!auth.startsWith("Bearer ") || !SB_URL) return "";
+  try {
+    const r = await fetch(`${SB_URL}/auth/v1/user`, {
+      headers: { Authorization: auth, apikey: req.headers.get("apikey") || SB_ANON },
+    });
+    if (!r.ok) return "";
+    const u = await r.json();
+    return String(u?.email ?? u?.id ?? "");
+  } catch {
+    return "";
+  }
+}
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -221,6 +244,7 @@ function tidy(raw: unknown): Msg[] {
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   if (req.method !== "POST") return reply(405, { error: "POST only." });
+  if (!(await whoIs(req))) return reply(401, { error: "Sign in again, then ask." });
   if (!KEY) return reply(500, { error: "The chat has no Anthropic key yet. Add ANTHROPIC_API_KEY under Edge Functions → Secrets." });
 
   let body: { messages?: unknown; context?: unknown };

@@ -74,7 +74,15 @@ export async function ask(history) {
   const body = await res.json().catch(() => ({}));
   if (res.status === 404) return { ok: false, why: "The chat is not set up on the server yet (cascade-chat is missing)." };
   if (!res.ok) return { ok: false, why: body?.error || `The chat answered ${res.status}.` };
-  return { ok: true, text: String(body.text ?? ""), calls: Array.isArray(body.calls) ? body.calls : [] };
+  const text = String(body.text ?? "");
+  const calls = Array.isArray(body.calls) ? body.calls : [];
+  // AN EMPTY ANSWER IS NOT AN ANSWER (build 89). The first deploy was
+  // Supabase's own "Hello" template, which answers 200 with neither field,
+  // and the chat drew an empty bubble. Say what came back instead.
+  if (!text && !calls.length) {
+    return { ok: false, why: `The server answered, but not with a reply: ${JSON.stringify(body).slice(0, 160)}` };
+  }
+  return { ok: true, text, calls };
 }
 
 // --------------------------------------------------------------- checking
